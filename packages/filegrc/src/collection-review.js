@@ -117,6 +117,10 @@ function assessCollectionReviewUncached(loaded, resourceType, options) {
         approvalReview: review?.status === "active" ? review : null
       })
     : [];
+  const proposalIssues = resourceType === "retention-schedule-item" && modelSupports(loaded.model, "retention-schedule-approval")
+    ? retentionScheduleApprovalIssues(loaded, retentionScope, records, {
+        informationTypesReviewed: retentionScope.programIds.every((id) => assessCollectionReview(loaded, "information-type", { programId: id }).complete)
+      }) : null;
   const recordProposals = collectionRecordProposals(loaded, resourceType, records, program);
   const incompleteRecordProposals = recordProposals.filter(({ complete: ready }) => !ready);
   const reviewerConflicts = resourceType === "control" && Number(loaded.model.modelVersion) >= 11 && review
@@ -172,8 +176,11 @@ function assessCollectionReviewUncached(loaded, resourceType, options) {
     ...(resourceType === "obligation" ? { scheduleReview: scheduleReviewPacket(loaded, program, review, reviewRevision) } : {}),
     ...(recordProposals.length ? { recordProposals, incompleteRecordProposals } : {}),
     ...(approvalIssues.length ? { approvalIssues } : {}),
+    ...(proposalIssues ? { proposalIssues } : {}),
     message: complete
       ? `${configuration.title} were reviewed on ${review.reviewedOn}.`
+      : proposalIssues && !proposalIssues.length && approvalIssues.length
+        ? `The current retention proposals are ready for independent whole-schedule review. The prior whole-schedule approval does not approve this revision.${changesSinceReview ? ` ${changesSinceReview.summary}` : ""}`
       : approvalIssues.length
         ? `${approvalIssues[0].message}${changesSinceReview ? ` ${changesSinceReview.summary}` : ""}`
       : incompleteRecordProposals.length

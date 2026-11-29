@@ -9,7 +9,7 @@ import test from "node:test";
 import { makeRetentionApplicationWorkspace } from "./fixtures/retention-applications.js";
 import { commitWorkspaceFiles, writeJson, captureCli } from "./helpers.js";
 import { scaffoldRetentionApplication, saveRetentionApplication, retentionApplicationIssues, retentionApplicationScopeRevision, retentionApplicationRuntimeSupported } from "../src/retention-applications.js";
-import { assessCollectionReview } from "../src/collection-review.js";
+import { assessCollectionReview, scaffoldCollectionReview, planCollectionReview } from "../src/collection-review.js";
 import { assessRetentionReadiness, resourceReviewRevisionsSync, retentionReviewResourceIds } from "../src/retention.js";
 import { loadWorkspace } from "../src/workspace.js";
 import { validateWorkspace } from "../src/validate.js";
@@ -118,8 +118,45 @@ test("previous program-wide service uses need a fresh owner decision after mater
   assert.equal(assessCollectionReview(loaded, "retention-schedule-item").complete, false);
   const checks = await assessRetentionReadiness(loaded, loaded.resources.find(({ type }) => type === "program"), { scheduleApproved: false });
   const use = checks.find(({ id }) => id.startsWith("retention-use-"));
-  assert.equal(use.status, "action");
-  assert.ok(use.affectedResourceIds.includes(vendor.record.id));
+  assert.equal(use.status, "info");
+  assert.equal(use.coverageState, "proposed");
+  assert.deepEqual(use.affectedResourceIds, []);
+});
+
+test("complete owner proposals can proceed to independent whole-schedule review without applications", async (context) => {
+  const root = await mkdtemp(join(tmpdir(), "filegrc-retention-proposal-review-"));
+  context.after(() => rm(root, { recursive: true, force: true }));
+  await makeRetentionApplicationWorkspace(root, { programWide: true });
+  let loaded = await loadWorkspace(root);
+  const vendor = loaded.entries.find(({ record }) => record.id === "vendor-example");
+  await writeJson(vendor.path, { ...vendor.record, description: "Updated working business-record service boundary." });
+  loaded = await loadWorkspace(root);
+  const row = loaded.entries.find(({ record }) => record.type === "retention-schedule-item");
+  await writeJson(row.path, { ...row.record, reviewedSourceRevisions: Object.fromEntries(resourceReviewRevisionsSync(
+    loaded, retentionReviewResourceIds(row.record, loaded), "legacy", false, null, row.record)) });
+  await commitWorkspaceFiles(root, "Prepare complete updated retention proposal");
+  loaded = await loadWorkspace(root);
+  const program = loaded.resources.find(({ type }) => type === "program");
+  const use = (await assessRetentionReadiness(loaded, program, { scheduleApproved: true })).find(({ id }) => id.startsWith("retention-use-"));
+  assert.equal(use.status, "info");
+  assert.equal(use.coverageState, "proposed");
+  const assessment = assessCollectionReview(loaded, "retention-schedule-item");
+  assert.equal(assessment.complete, false);
+  assert.ok(assessment.approvalIssues.length, "the old approval cannot authorize changed service uses");
+  assert.deepEqual(assessment.proposalIssues, [], "complete current proposals can enter a new independent review");
+  const before = await readFile(loaded.entries.find(({ record }) => record.type === "collection-review" && record.resourceType === "retention-schedule-item").path, "utf8");
+  const scaffold = await scaffoldCollectionReview(root, { resourceType: "retention-schedule-item" });
+  const plan = await planCollectionReview(root, { ...scaffold, reviewedByIds: ["person-independent-approver-example"],
+    reviewedOn: scaffold.priorReview.reviewedOn, rationale: "Reviewed all proposed rules, categories and current service uses." });
+  assert.equal(plan.changes.create[0].type, "collection-review");
+  assert.equal(loaded.resources.some(({ type }) => type === "retention-application"), false);
+  assert.equal(await readFile(loaded.entries.find(({ record }) => record.type === "collection-review" && record.resourceType === "retention-schedule-item").path, "utf8"), before);
+  await writeJson(row.path, { ...row.record, scopeResourceIds: ["component-example"] });
+  const incomplete = assessCollectionReview(await loadWorkspace(root), "retention-schedule-item");
+  assert.ok(incomplete.proposalIssues.some(({ code }) => code === "uncovered-retention-information-use"));
+  const missingCoverageScaffold = await scaffoldCollectionReview(root, { resourceType: "retention-schedule-item" });
+  await assert.rejects(planCollectionReview(root, { ...missingCoverageScaffold, reviewedByIds: ["person-independent-approver-example"],
+    reviewedOn: scaffold.priorReview.reviewedOn, rationale: "Cannot approve missing service coverage." }), /reviewed retention decision|retention decisions/);
 });
 
 test("refreshing owner bindings cannot reuse independent approval after governing category changes", async (context) => {
@@ -239,7 +276,7 @@ test("new service cataloging stays writable while its owner applicability remain
 });
 
 
-test("changed System boundary exclusions require a fresh owner applicability decision", async (context) => {
+test("changed System boundaries keep existing coverage proposed pending fresh review", async (context) => {
   const root = await mkdtemp(join(tmpdir(), "filegrc-retention-boundary-"));
   context.after(() => rm(root, { recursive: true, force: true }));
   await makeRetentionApplicationWorkspace(root, { programWide: true });
@@ -249,7 +286,9 @@ test("changed System boundary exclusions require a fresh owner applicability dec
   loaded = await loadWorkspace(root);
   assert.equal(assessCollectionReview(loaded, "retention-schedule-item").complete, false);
   const checks = await assessRetentionReadiness(loaded, loaded.resources.find(({ type }) => type === "program"));
-  assert.ok(checks.find(({ id }) => id.startsWith("retention-use-")).affectedResourceIds.includes(system.record.id));
+  const use = checks.find(({ id }) => id.startsWith("retention-use-"));
+  assert.equal(use.status, "info");
+  assert.equal(use.coverageState, "proposed");
 });
 
 test("validation reuses one bounded calculation snapshot for many owner mappings", async (context) => {

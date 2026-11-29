@@ -869,7 +869,8 @@ function retentionScheduleDocumentReadiness(documentId) {
     "multiple-retention-schedule-documents",
     "incomplete-retention-schedule-document"
   ]);
-  const issue = state.collectionReviews?.["retention-schedule-item"]?.approvalIssues
+  const assessment = state.collectionReviews?.["retention-schedule-item"];
+  const issue = (assessment?.proposalIssues ?? assessment?.approvalIssues)
     ?.find(({ code }) => documentIssueCodes.has(code));
   return issue
     ? { status: "action", message: issue.message }
@@ -1382,7 +1383,8 @@ function retentionScheduleApprovalBlocker() {
   const document = documents.length === 1 ? documents[0] : null;
   if (documents.length > 1) return "Keep exactly one current program Data Retention Schedule document before approval.";
   if (!document) return "Add the governing Data Retention Schedule document first.";
-  const approvalIssue = state.collectionReviews?.["retention-schedule-item"]?.approvalIssues?.[0];
+  const assessment = state.collectionReviews?.["retention-schedule-item"];
+  const approvalIssue = (assessment?.proposalIssues ?? assessment?.approvalIssues)?.[0];
   if (approvalIssue) return approvalIssue.message;
   const incomplete = retentionReviewItems("policies", false).find((item) => (
     item.status === "action" && item.id !== "collection-review-retention-schedule-item"
