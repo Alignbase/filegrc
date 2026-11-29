@@ -10,7 +10,7 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { attestationBindingIssue } from "./attestation-integrity.js";
 import { preparationEvidenceIssues } from "./preparation-evidence.js";
-import { assertHistoricalRecordValid } from "./validate.js";
+import { assertHistoricalRecordValid, historicalOccurrenceScheduleBindingMatches } from "./validate.js";
 import { markdownEntries, resourceDataPath } from "./resource-markdown.js";
 import { resourceIndex } from "./resource-index.js";
 import { scaffoldResourceMutation } from "./agent.js";
@@ -231,23 +231,29 @@ function planObligationsUncached(resources, options) {
       }
       schedule = rule || obligation;
       if (schedule.endsOn && window.dueWindowStart > schedule.endsOn) break;
-      if (rule && activationDate && window.dueWindowStart < activationDate) {
-        if (!modelSupports(model, "operating-preparation")) continue;
-        // A frozen full or partial cycle remains authoritative after later
-        // content activation. The historical pass preserves its original key.
+      if (rule && modelSupports(model, "operating-preparation")) {
+        // A frozen cycle keeps its original key when governing content changes
+        // today's activation boundary in either direction. Schedule binding
+        // validation requires its exact original committed window and context.
         const frozen = records.find((record) => record.type === "obligation-occurrence"
           && record.programId === (program?.id || workspace?.id || "workspace")
           && record.obligationId === obligation.id && record.ruleId === rule.id
           && record.status !== "superseded" && record.coverage?.kind === "range"
           && parseCalendarDate(record.coverage.startsOn)
-          && record.coverage.startsOn >= window.dueWindowStart && record.coverage.startsOn <= activationDate
+          && record.coverage.startsOn >= window.dueWindowStart
           && record.coverage.startsOn <= window.dueWindowEnd
+          && (activationDate && window.dueWindowStart < activationDate && record.coverage.startsOn <= activationDate
+            || record.coverage.startsOn > window.dueWindowStart && historicalOccurrenceScheduleBindingMatches(
+              { root: options.root || options.loaded?.root, resources: records, model }, record))
           && record.occurrenceKey === `${program?.id || workspace?.id || "workspace"}:${obligation.id}:${record.coverage.startsOn}`
           && record.coverage.endsOn === window.dueWindowEnd);
         if (frozen) {
           cycleStartsByOccurrenceId.set(frozen.id, cycleWindowStart);
           continue;
         }
+      }
+      if (rule && activationDate && window.dueWindowStart < activationDate) {
+        if (!modelSupports(model, "operating-preparation")) continue;
         // Preserve the eligible remainder of an initial cycle at cutover.
         // Never allow pre-activation proof to satisfy that partial cycle.
         if (window.dueWindowEnd < activationDate) continue;
