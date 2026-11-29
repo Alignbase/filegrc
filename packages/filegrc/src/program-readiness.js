@@ -897,7 +897,7 @@ export function collectionReviewReadinessItem(assessment) {
           : `Review ${assessment.configuration.title.toLowerCase()}`,
     proposalAction
       ? `Complete ${firstIncomplete.title} before reviewing ${assessment.configuration.title.toLowerCase()}.`
-      : (assessment.proposalIssues ?? assessment.approvalIssues)?.length || pendingRetentionRow || needsFirstRecord
+      : assessment.proposalIssues != null || assessment.approvalIssues?.length || pendingRetentionRow || needsFirstRecord
         ? assessment.message
         : assessment.changesSinceReview?.headline || assessment.message,
     proposalAction

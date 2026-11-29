@@ -180,7 +180,7 @@ function assessCollectionReviewUncached(loaded, resourceType, options) {
     message: complete
       ? `${configuration.title} were reviewed on ${review.reviewedOn}.`
       : proposalIssues && !proposalIssues.length && approvalIssues.length
-        ? "The current retention proposals are ready for independent whole-schedule review. The prior approval does not approve this revision."
+        ? `The current retention proposals are ready for independent whole-schedule review. The prior whole-schedule approval does not approve this revision.${changesSinceReview ? ` ${changesSinceReview.summary}` : ""}`
       : approvalIssues.length
         ? `${approvalIssues[0].message}${changesSinceReview ? ` ${changesSinceReview.summary}` : ""}`
       : incompleteRecordProposals.length
