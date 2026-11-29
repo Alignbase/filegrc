@@ -5,7 +5,7 @@ import { resourceReviewRevisionsSync, retentionReviewResourceIds } from "../../s
 import { applyCollectionReview, scaffoldCollectionReview } from "../../src/collection-review.js";
 import { currentCalendarDate } from "../../src/time.js";
 
-export async function makeRetentionApplicationWorkspace(root, { programWide = false, businessProof = false, legacyLifecycleBindings = false, inventoryStatus = "active" } = {}) {
+export async function makeRetentionApplicationWorkspace(root, { programWide = false, businessProof = false, legacyLifecycleBindings = false, inventoryStatus = "active", prepareBeforeCommit = null } = {}) {
   // Historical approvals remain valid when a workspace adopts the new action.
   await makeComprehensiveWorkspace(root, "11");
   let loaded = await loadWorkspace(root);
@@ -40,6 +40,7 @@ export async function makeRetentionApplicationWorkspace(root, { programWide = fa
     const vendor = loaded.entries.find(({ record }) => record.id === "vendor-example");
     await writeJson(vendor.path, { ...vendor.record, informationTypeIds: ["information-type-example"] });
   }
+  if (prepareBeforeCommit) await prepareBeforeCommit(root);
   loaded = await loadWorkspace(root);
   row.reviewedSourceRevisions = Object.fromEntries(resourceReviewRevisionsSync(
     loaded, retentionReviewResourceIds(row, loaded), "legacy", false, null, row, !legacyLifecycleBindings

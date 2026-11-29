@@ -27,6 +27,7 @@ import {
   previewObligationRuleCorrection,
   correctObligationRule,
 } from "../src/obligation-rule-correction.js";
+import { historicalOccurrenceScheduleBindingMatches } from "../src/validate.js";
 import { currentSnapshotPopulation } from "../src/obligation-snapshot.js";
 import { getGitSummary } from "../src/git.js";
 import { completionCoversRequiredPeriod } from "../src/obligation-timing.js";
@@ -204,6 +205,9 @@ test("reviewed successor preserves the original window, historic proof and manag
     f.root,
     "Record management correction and reconciliation",
   );
+  const committed = await loadWorkspace(f.root);
+  const committedCorrection = committed.resources.find((record) => record.type === "obligation-occurrence" && record.supersedesId === f.occurrence.id);
+  assert.equal(historicalOccurrenceScheduleBindingMatches(committed, committedCorrection), true, "A committed correction proves its own original window and retains its predecessor's timing");
   assert.equal((await validateWorkspace(f.root)).ok, true);
   const correction = await scaffoldObligationOccurrence(f.root, {
     obligationId: f.obligation.id,

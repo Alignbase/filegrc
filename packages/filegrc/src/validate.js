@@ -8,7 +8,7 @@ import { populationCutoffDate, wholePeriodCoverage, requiredPeriodIsFinal, whole
 import { occurrenceSelectorPopulation } from "./obligation-population.js";
 import { occurrenceCompletionContext } from "./obligation-completion-context.js";
 import { attestationBindingIssue } from "./attestation-integrity.js";
-import { withAssessmentCache } from "./calculation-cache.js";
+import { calculationMemo, withAssessmentCache } from "./calculation-cache.js";
 import { retentionApplicationIssues } from "./retention-applications.js";
 import { nonmaterialAmendmentIssues } from "./nonmaterial-amendments.js";
 import { completionMatchesMember, assessCompletionForObligation, obligationScheduleRecurrence, calendarWindow, membershipIsFinal } from "./obligations.js";
@@ -893,8 +893,8 @@ function validateOccurrenceScheduleBinding(record, obligation, rule, resources, 
     && start !== expectedStart) {
     // A committed partial window keeps its binding even when a later content
     // cutover falls after its end. New partial windows still require overlap.
-    if (start > expectedStart && start < cutover
-      && committedOccurrenceWindowMatches(root, record, resources)) expectedStart = start;
+    if (allowHistorical && start > expectedStart && start < cutover
+      && historicalOccurrenceScheduleBindingMatches({ root, resources, model }, record)) expectedStart = start;
     else if (expectedEnd >= cutover) expectedStart = cutover;
   }
   const expectedCoverage = wholePeriodCoverage(rule, recurrence, window, index);
@@ -937,32 +937,9 @@ function validateOccurrenceScheduleBinding(record, obligation, rule, resources, 
     || governingRule?.id !== rule.id
     || JSON.stringify([...(record.ownerIds || [])].sort()) !== JSON.stringify([...(obligation.ownerIds || [])].sort())
   ) {
-    if (allowHistorical && (rule.recurrence?.anchorMode === "activation"
+    if (allowHistorical && (modelSupports(model, "operating-preparation") || rule.recurrence?.anchorMode === "activation"
       || record.status === "superseded" && rule.status === "retired")) {
-      const basis = record.supersedesId ? resources.find(({ id }) => id === record.supersedesId) : record;
-      const history = basis && getDataRecordHistoryIndex(root).historiesById.get(basis.id);
-      // The first saved window must itself have been valid in its original
-      // governing context. Merely committing arbitrary dates grants no authority.
-      const original = history?.at(-1);
-      if (original) {
-        const historicalContext = reviewHistoricalWorkspace(reviewHistoryContext(root, resources), original.commit);
-        const snapshot = historicalContext?.resources || [];
-        const historical = snapshot.find(({ id }) => id === basis.id);
-        if (historical && ["programId", "obligationId", "ruleId", "occurrenceKey", "membershipCutoffAt"]
-          .every((key) => historical[key] === record[key])
-          && JSON.stringify(historical.coverage) === JSON.stringify(record.coverage)) {
-          const originalObligation = snapshot.find(({ id }) => id === record.obligationId);
-          const originalRule = snapshot.find(({ id }) => id === record.ruleId);
-          if (originalObligation?.type === "obligation" && originalRule?.type === "obligation-rule"
-            && validCalendarRecurrence(obligationScheduleRecurrence(originalObligation, originalRule,
-              registerGovernedLookup(new Map(snapshot.map((candidate) => [candidate.id, candidate])), historicalContext), model, timezone).recurrence)) {
-            const issues = [];
-            validateOccurrenceScheduleBinding(record, originalObligation,
-              originalRule, snapshot, model, root, path, issues, false, historicalContext);
-            if (issues.length === 0) return;
-          }
-        }
-      }
+      if (historicalOccurrenceScheduleBindingMatches({ root, resources, model }, record)) return;
     }
     diagnostics.push(error(
       "invalid-obligation-occurrence-schedule-binding",
@@ -972,18 +949,32 @@ function validateOccurrenceScheduleBinding(record, obligation, rule, resources, 
   }
 }
 
-function committedOccurrenceWindowMatches(root, record, resources) {
-  const basis = record.supersedesId ? resources.find(({ id }) => id === record.supersedesId) : record;
-  if (!basis || JSON.stringify(basis.coverage) !== JSON.stringify(record.coverage)) return false;
-  const index = getDataRecordHistoryIndex(root);
-  if (!index.available) return false;
-  return (index.historiesById.get(basis.id) || []).some(({ commit, path }) => {
-    let historical;
-    try { historical = JSON.parse(getFileAtRevision(root, commit, path)); }
-    catch (error) { if (error.code === "FILEGRC_GIT_DEADLINE" || error.code === "FILEGRC_HISTORY_DEADLINE") throw error; return false; }
-    return historical?.type === "obligation-occurrence" && historical.id === basis.id
-      && ["programId", "obligationId", "ruleId", "occurrenceKey"].every((name) => historical[name] === record[name])
-      && JSON.stringify(historical.coverage) === JSON.stringify(record.coverage);
+// A saved window is historical authority only when its exact first committed
+// binding was valid in that commit's governing context. Reuse this proof for
+// both validation and planner deduplication when current content dates change.
+export function historicalOccurrenceScheduleBindingMatches({ root, resources, model }, record) {
+  if (!root) return false;
+  return calculationMemo(resources, "historical-occurrence-schedule-binding", [root, record], () => {
+    const histories = getDataRecordHistoryIndex(root).historiesById;
+    const basis = histories.has(record.id) ? record
+      : record.supersedesId ? resources.find(({ id }) => id === record.supersedesId) : record;
+    const original = basis && histories.get(basis.id)?.at(-1);
+    if (!original) return false;
+    const historicalContext = reviewHistoricalWorkspace(reviewHistoryContext(root, resources), original.commit);
+    const snapshot = historicalContext?.resources || [];
+    const historical = snapshot.find(({ id }) => id === basis.id);
+    const fields = ["programId", "obligationId", "ruleId", "occurrenceKey", "membershipCutoffAt", "coverage", "requiredCoverage", "ownerIds",
+      "populationSourceRevision", "collectionReviewId", "collectionReviewCommit", "collectionReviewRevision", "collectionRevision", "scopeRevision"];
+    if (!historical || fields.some((key) => JSON.stringify(historical[key] ?? null) !== JSON.stringify(record[key] ?? null))) return false;
+    const obligation = snapshot.find(({ id }) => id === record.obligationId);
+    const rule = snapshot.find(({ id }) => id === record.ruleId);
+    const timezone = snapshot.find(({ type }) => type === "workspace")?.timezone || "UTC";
+    if (obligation?.type !== "obligation" || rule?.type !== "obligation-rule"
+      || !validCalendarRecurrence(obligationScheduleRecurrence(obligation, rule,
+        registerGovernedLookup(new Map(snapshot.map((item) => [item.id, item])), historicalContext), model, timezone).recurrence)) return false;
+    const issues = [];
+    validateOccurrenceScheduleBinding(record, obligation, rule, snapshot, model, root, "", issues, false, historicalContext);
+    return issues.length === 0;
   });
 }
 
