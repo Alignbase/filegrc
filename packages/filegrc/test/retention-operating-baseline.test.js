@@ -10,8 +10,9 @@ import { reviewHistoryContext } from "../src/historical-workspace.js";
 import { currentCalendarDate } from "../src/time.js";
 import { calculateRevision } from "../src/revisions.js";
 import { assessCollectionReview, retentionScheduleIsAuthoritative } from "../src/collection-review.js";
-import { resourceReviewRevisionsSync, retentionReviewResourceIds } from "../src/retention.js";
+import { assessRetentionReadiness, resourceReviewRevisionsSync, retentionReviewResourceIds } from "../src/retention.js";
 import { collectionRevision } from "../src/collection-revision.js";
+import { scaffoldRetentionApplication, saveRetentionApplication, retentionApplicationIssues } from "../src/retention-applications.js";
 import { operatingRetentionScheduleWorkspace } from "../src/retention-schedule-approval.js";
 
 async function fixture(context) {
@@ -127,4 +128,39 @@ test("actual schedule cutover needs its own exact row approval and selects only 
   const assessment = assessCollectionReview(projected, "retention-schedule-item");
   assert.equal(assessment.complete, true, assessment.message);
   assert.equal(retentionScheduleIsAuthoritative(current, program), true);
+});
+
+
+test("owner prepares new service applicability while the active schedule awaits complete review", async (context) => {
+  const { root, loaded } = await fixture(context);
+  const vendor = loaded.resources.find(({ id }) => id === "vendor-example");
+  const vendorPath = join(root, "data/vendors/vendor-new-service.json");
+  await writeJson(vendorPath, { ...vendor, id: "vendor-new-service", title: "New business-record service",
+    informationTypeIds: ["information-type-example"] });
+  await commitWorkspaceFiles(root, "Catalog service requiring owner applicability review");
+  const current = await loadWorkspace(root);
+  const program = current.resources.find(({ type }) => type === "program");
+  assert.equal(retentionScheduleIsAuthoritative(current, program), false);
+  assert.equal(operatingRetentionScheduleWorkspace(current).resources.some(({ type }) => type === "retention-schedule-item"), false);
+  const review = current.entries.find(({ record }) => record.type === "collection-review" && record.resourceType === "retention-schedule-item");
+  const originalApproval = await readFile(review.path, "utf8");
+  const readiness = await assessRetentionReadiness(current, program, { scheduleApproved: false });
+  assert.equal(readiness.find(({ id }) => id.startsWith("retention-use-")).status, "action", "a use with no covering proposal still needs an owner decision");
+  const scaffold = await scaffoldRetentionApplication(root, "retention-schedule-item-example");
+  Object.assign(scaffold.record, { scopeResourceIds: ["vendor-new-service"], informationTypeIds: ["information-type-example"],
+    reviewedById: "person-example", authorityAppointmentId: "appointment-example",
+    purpose: "Working business records within the approved category.", rationale: "The existing cutoff, period, disposition and holds fit this use.",
+    disposalImplementation: "The owner checks holds and deletes expired records in the service." });
+  Object.keys(scaffold.record.confirmations).forEach((key) => scaffold.record.confirmations[key] = true);
+  const preview = await saveRetentionApplication(root, scaffold, { preview: true });
+  assert.equal(preview.preservesIndependentApproval, true);
+  await saveRetentionApplication(root, { record: preview.record });
+  const after = await loadWorkspace(root);
+  assert.deepEqual(retentionApplicationIssues(after, preview.record), []);
+  assert.equal(await readFile(review.path, "utf8"), originalApproval);
+  assert.equal(assessCollectionReview(after, "retention-schedule-item").complete, true);
+  const row = after.entries.find(({ record }) => record.type === "retention-schedule-item");
+  await writeJson(row.path, { ...row.record, cutoff: { basis: "event", event: "Service retirement" } });
+  await assert.rejects(scaffoldRetentionApplication(root, row.record.id), /Material rule changes need independent review/);
+  assert.ok(retentionApplicationIssues(await loadWorkspace(root), preview.record).some(({ message }) => /governing source changed/.test(message)));
 });

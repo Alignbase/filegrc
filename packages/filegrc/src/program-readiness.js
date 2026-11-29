@@ -897,7 +897,7 @@ export function collectionReviewReadinessItem(assessment) {
           : `Review ${assessment.configuration.title.toLowerCase()}`,
     proposalAction
       ? `Complete ${firstIncomplete.title} before reviewing ${assessment.configuration.title.toLowerCase()}.`
-      : assessment.approvalIssues?.length || pendingRetentionRow || needsFirstRecord
+      : (assessment.proposalIssues ?? assessment.approvalIssues)?.length || pendingRetentionRow || needsFirstRecord
         ? assessment.message
         : assessment.changesSinceReview?.headline || assessment.message,
     proposalAction
@@ -950,7 +950,7 @@ export function collectionReviewReadinessItem(assessment) {
 
 function collectionApprovalIssueAction(assessment) {
   if (assessment.resourceType === "obligation") return null;
-  const issue = assessment.approvalIssues?.[0];
+  const issue = (assessment.proposalIssues ?? assessment.approvalIssues)?.[0];
   if (!issue || issue.code === "invalid-retention-schedule-approval-binding") return null;
   const rows = assessment.records || [];
   const documentId = issue.resourceId || rows.find(({ scheduleDocumentId }) => scheduleDocumentId)?.scheduleDocumentId;

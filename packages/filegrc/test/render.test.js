@@ -1824,7 +1824,7 @@ test("saves collection confirmations without a repetitive preview step", () => {
   assert.match(APP_SCRIPT, /localFetch\("\/api\/collection-review",/);
   assert.match(APP_SCRIPT, /expectedCollectionRevision: assessment\.collectionRevision/);
   assert.match(APP_SCRIPT, /Keep exactly one current program Data Retention Schedule document before approval/);
-  assert.match(APP_SCRIPT, /approvalIssue = state\.collectionReviews\?\.\["retention-schedule-item"\]\?\.approvalIssues\?\.\[0\]/);
+  assert.match(APP_SCRIPT, /approvalIssue = \(assessment\?\.proposalIssues \?\? assessment\?\.approvalIssues\)\?\.\[0\]/);
   assert.match(APP_SCRIPT, /clearLoadingContent\(saveStatus, "Not saved"\)/);
   assert.doesNotMatch(APP_SCRIPT, /data-preview-collection-review/);
   assert.doesNotMatch(APP_SCRIPT, /localFetch\("\/api\/collection-review\/preview",/);

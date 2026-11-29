@@ -100,6 +100,15 @@ function retentionAssessmentCommit(loaded) {
     loaded.historicalCommit || runGitCommandSync(loaded.root, ["rev-parse", "HEAD"], { timeout: 5000, maxBuffer: 1024 }).trim());
 }
 
+// Applicability preparation is distinct from authority for the whole operating
+// schedule. A new service use can invalidate that whole-schedule assessment,
+// while its unchanged rule still has an exact independent approval. All rule,
+// source, approval and service bindings are checked below before saving.
+function applicationRuleWorkspace(loaded, ruleId) {
+  const operating = operatingRetentionReadWorkspace(loaded);
+  return operating.resources.some((item) => item.id === ruleId) ? operating : loaded;
+}
+
 export function retentionApplicationIssues(loaded, record, options = {}) {
   return withAssessmentCache(() => retentionApplicationIssuesUncached(loaded, record, options));
 }
@@ -194,7 +203,7 @@ function retentionApplicationIssuesUncached(loaded, record, { includeStale = tru
   if (CONFIRMATIONS.some((key) => record.confirmations?.[key] !== true)
     || ["purpose", "rationale", "disposalImplementation"].some((key) => !String(record[key] || "").trim())) fail("Review purpose, cutoff, complete disposition, holds and conflicting duties, and explain actual disposal before applying an approved rule. Use normal independent review when any condition does not fit.");
   if (!firstCommit || includeStale && record.status !== "retired") {
-    const operating = operatingRetentionReadWorkspace(loaded);
+    const operating = applicationRuleWorkspace(loaded, record.ruleId);
     const operatingById = new Map(operating.resources.map((item) => [item.id, item]));
     const operatingRule = operatingById.get(record.ruleId);
     const revisions = operatingRule ? resourceReviewRevisionsSync(operating, retentionReviewResourceIds(operatingRule, operating)) : new Map();
@@ -230,7 +239,7 @@ async function scaffoldRetentionApplicationUncached(input, ruleId) {
   const loaded = await loadWorkspace(input);
   if (!loaded.model.resources["retention-application"]) throw applicationError("Apply approved rules requires model v13. Preview and complete the supported model migration first.");
   if (!retentionApplicationRuntimeSupported(loaded)) throw applicationError("Upgrade the repository dependency and lockfile to FileGRC 0.19.2 before applying an approved rule.");
-  const operating = operatingRetentionReadWorkspace(loaded);
+  const operating = applicationRuleWorkspace(loaded, ruleId);
   const rule = operating.resources.find(({ id }) => id === ruleId);
   if (rule?.type !== "retention-schedule-item" || rule.status !== "active") throw applicationError("Choose an active independently approved retention rule.");
   const review = operating.resources.find((item) => item.type === "collection-review" && item.resourceType === "retention-schedule-item" && item.status === "active" && item.populationResourceIds?.includes(rule.id));
@@ -277,7 +286,7 @@ async function saveRetentionApplicationUncached(input, payload, { preview = fals
   if (issues.length) throw applicationError(issues.map(({ message }) => message).join("\n"));
   if (preview) {
     const projected = await previewWorkflowMutation(input, { operation: "create", record, content: payload.content });
-    const operating = operatingRetentionReadWorkspace(loaded);
+    const operating = applicationRuleWorkspace(loaded, record.ruleId);
     return { operation: "apply-retention-rule", record, approvedRule: structuredClone(operating.resources.find((item) => item.id === record.ruleId)), issues, preservesIndependentApproval: true, workflowDelta: projected.workflowDelta };
   }
   return createResource(input, record, { content: payload.content });

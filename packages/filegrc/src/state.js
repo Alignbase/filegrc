@@ -389,7 +389,8 @@ function serializeCollectionReviewAssessment(assessment) {
     ...(assessment.incompleteRecordProposals ? { incompleteRecordProposals: assessment.incompleteRecordProposals } : {}),
     ...(assessment.eligibleReviewerIds ? { eligibleReviewerIds: assessment.eligibleReviewerIds } : {}),
     ...(assessment.reviewerConflictIds ? { reviewerConflictIds: assessment.reviewerConflictIds } : {}),
-    ...(assessment.approvalIssues ? { approvalIssues: assessment.approvalIssues } : {})
+    ...(assessment.approvalIssues ? { approvalIssues: assessment.approvalIssues } : {}),
+    ...(assessment.proposalIssues ? { proposalIssues: assessment.proposalIssues } : {})
   };
 }
 

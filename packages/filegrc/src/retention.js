@@ -70,10 +70,10 @@ async function assessRetentionReadinessUncached(loaded, program, options = {}) {
   }
   items.push(...[...usesByInformationType].map(([informationTypeId, informationTypeUses]) => {
     const absentUses = informationTypeUses.filter((use) => (
-      (!proposedRules.some((rule) => ruleCoversUse(rule, use, program)) || priorApproval && !retentionUseWasIndependentlyReviewed(operating, use, program.id)) && !applicationCoversUse(loaded, use, program.id)
+      !proposedRules.some((rule) => ruleCoversUse(rule, use, program)) && !applicationCoversUse(loaded, use, program.id)
     ));
     const pendingUses = informationTypeUses.filter((use) => (
-      !operatingUsableRules.some((rule) => ruleCoversUse(rule, use, program)) && !applicationCoversUse(loaded, use, program.id)
+      (!operatingUsableRules.some((rule) => ruleCoversUse(rule, use, program)) || priorApproval && !retentionUseWasIndependentlyReviewed(operating, use, program.id)) && !applicationCoversUse(loaded, use, program.id)
     ));
     const approvalPending = !options.scheduleApproved;
     const matches = operatingUsableRules.filter((rule) => (
