@@ -4,7 +4,7 @@
 
 Build and run your SOC 2 program with free software, files you own, and your own agents.
 
-FileGRC is a Git-native GRC workspace for founders and engineers. Adopt policies, track control work, collect evidence, and prepare audit responses in one repository. The local software is free, open source, and [MIT licensed](https://github.com/Alignbase/filegrc/blob/main/LICENSE).
+FileGRC is a Git-native GRC workspace for founders and engineers. Adopt policies, track control work, collect evidence, and prepare audit responses in one repository. The local software is free, open source, zero-dependency, and [MIT licensed](https://github.com/Alignbase/filegrc/blob/main/LICENSE).
 
 ## Get started
 
