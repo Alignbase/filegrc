@@ -1,3 +1,4 @@
+import { retentionDecisionSourceRevisions } from "./retention.js";
 import { scheduleSetRecords, scheduleSetInputs } from "./schedule-set.js";
 import { modelSupports } from "../model/index.js";
 import { programComponents, selectedRequirementIds } from "./program.js";
@@ -433,9 +434,11 @@ function retentionScheduleRowProposalValue(record, loaded, options = {}) {
     ...(options.historicalReviewMetadata ? [] : ["reviewedSourceRevisions", "tags", "statusTransition"])
   ].includes(field)));
   if (!options.historicalReviewMetadata && !options.legacyRetentionSourceBasis) {
-    value.sourceDecisionRevisions = Object.fromEntries(resourceReviewRevisionsSync(
-      loaded, record.sourceResourceIds || [], "legacy", false, options.historicalCommit || null, record, !options.legacyGovernedLifecycleMetadata
-    ));
+    value.sourceDecisionRevisions = Object.fromEntries(options.legacyGovernedLifecycleMetadata
+      ? resourceReviewRevisionsSync(loaded, record.sourceResourceIds || [], "legacy", false, options.historicalCommit || null, record, false)
+      : retentionDecisionSourceRevisions(loaded, record, record.sourceResourceIds || [], {
+          stableRuleSemantics: options.retentionRuleSemantics === true, historicalCommit: options.historicalCommit || null
+        }));
   }
   return value;
 }

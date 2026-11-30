@@ -118,7 +118,10 @@ export async function assessProgramBaseline(loaded, program, controls, asOf, mak
         instructions: result?.missingScopeIds.length ? [`Include the missing program scope: ${result.missingScopeIds.map((id) => byId.get(id)?.title || id).join(", ")}.`] : [] };
     } else if (profile.id.startsWith("workforce-")) {
       const training = profile.id === "workforce-training";
-      const policyIds = unique([...program.policyIds || [], ...selected.flatMap(({ policyIds = [] }) => policyIds)]);
+      const policyIds = unique([...program.policyIds || [], ...selected.flatMap(({ policyIds = [] }) => policyIds)]
+        .map((id) => modelSupports(loaded.model, "operating-preparation")
+          ? governedContentBaseline(byId.get(id), byId, asOf, loaded.model,
+            { contentMatches: (candidate) => governedApprovalContentMatches(loaded, candidate) })?.id || id : id));
       const scheduleSubjectIds = (schedule) => unique([...(ruleFor(schedule).scopeResourceIds || schedule.scopeResourceIds || []), ruleFor(schedule).templateResourceId || schedule.templateResourceId])
         .map((id) => modelSupports(loaded.model, "operating-preparation")
           ? governedContentBaseline(byId.get(id), byId, asOf, loaded.model)?.id || id : id);

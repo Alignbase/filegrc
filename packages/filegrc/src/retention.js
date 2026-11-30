@@ -1,5 +1,7 @@
+import { partiesIndependent, partyPeople } from "./parties.js";
+import { personWasActiveOn } from "./soc2.js";
 import { operatingRetentionScheduleWorkspace } from "./retention-schedule-approval.js";
-import { governedContentBaseline, governedContentSource, registerGovernedLookup } from "./governed-content-baseline.js";
+import { governedContentBaseline, governedContentSource, governedApprovalContentMatches, registerGovernedLookup } from "./governed-content-baseline.js";
 import { currentCalendarDate } from "./time.js";
 import { applicationCoversUse, retentionApplicationIssues, retentionUseWasIndependentlyReviewed } from "./retention-applications.js";
 import { calculationMemo, hasCalculationCache, withAssessmentCache } from "./calculation-cache.js";
@@ -56,6 +58,7 @@ async function assessRetentionReadinessUncached(loaded, program, options = {}) {
       commands: [
         `npx filegrc get ${rule.id} --mutation`,
         `npx filegrc review-bindings ${rule.id} --json`,
+        `npx filegrc review-bindings ${rule.id} --approved-cutover --json`,
         ...(rule.sourceResourceIds || [])
           .filter((id) => ["policy", "document", "framework", "requirement", "commitment"].includes(byId.get(id)?.type))
           .map((id) => `npx filegrc program-amendment ${id} --json`)
@@ -207,7 +210,7 @@ export async function resourceReviewRevisions(loaded, ids, scopeHashInput = "leg
   const review = async (id, heading = null) => {
     const key = `${id}\0${heading || ""}`;
     if (revisions.has(key)) return revisions.get(key);
-    const entry = effectiveReviewEntry(loaded, entries.get(id));
+    const entry = effectiveReviewEntry(loaded, entries.get(id), reviewer);
     if (!entry || reviewing.has(key)) return null;
     reviewing.add(key);
     const decisionHeading = heading || retentionPolicyHeading(loaded, entry, reviewer);
@@ -246,10 +249,84 @@ export async function resourceReviewRevisions(loaded, ids, scopeHashInput = "leg
   return new Map([...selected].filter(([, revision]) => revision));
 }
 
+// Source decisions follow the exact approved target the owner reviewed, rather
+// than changing silently when that target starts operating. Independent rule
+// authority can retain an earlier source signature only for an unchanged
+// retention section across an explicitly reviewed, approved Policy successor.
+export function retentionDecisionSourceRevisions(loaded, rule, ids = rule.sourceResourceIds || [], { stableRuleSemantics = false, historicalCommit = null, semanticBasis = null } = {}) {
+  return calculationMemo(loaded, "retention-decision-source-revisions", [rule, JSON.stringify(ids), stableRuleSemantics, historicalCommit, semanticBasis?.workspace, semanticBasis?.rule], () =>
+    retentionDecisionSourceRevisionsUncached(loaded, rule, ids, { stableRuleSemantics, historicalCommit, semanticBasis }));
+}
+
+function retentionDecisionSourceRevisionsUncached(loaded, rule, ids, { stableRuleSemantics, historicalCommit, semanticBasis }) {
+  const current = resourceReviewRevisionsSync(loaded, ids, "legacy", false, historicalCommit, rule);
+  const futureReviewer = { ...rule, reviewSourceMode: "approved-cutover" };
+  const future = resourceReviewRevisionsSync(loaded, ids, "legacy", false, null, futureReviewer);
+  const selected = new Map(ids.map((id) => [id,
+    revisionsMatch("content", rule.reviewedSourceRevisions?.[id], future.get(id)) ? future.get(id) : current.get(id)]).filter(([, value]) => value));
+  if (!stableRuleSemantics || !loaded.root) return selected;
+  const approval = loaded.resources.find((record) => record.type === "collection-review" && record.resourceType === "retention-schedule-item"
+    && record.status === "active" && record.decision === "complete" && record.populationResourceIds?.includes(rule.id));
+  if (!semanticBasis && !/^[a-f0-9]{40}$/.test(approval?.scopeRevision || "")) return selected;
+  const historical = semanticBasis?.workspace || reviewHistoricalWorkspace(reviewHistoryContext(loaded.root, loaded), approval.scopeRevision);
+  const original = semanticBasis?.rule || historical?.resources.find(({ id }) => id === rule.id && rule.type === "retention-schedule-item");
+  if (!original) return selected;
+  const prior = retentionDecisionSourceRevisions(historical, original, ids, { historicalCommit: historical.historicalCommit || approval?.scopeRevision });
+  for (const id of ids) {
+    if (prior.get(id) && !revisionsMatch("content", selected.get(id), prior.get(id))
+      && retentionPolicyCutoverPreservesDecision(loaded, rule, id, selected.get(id), historical, original, prior.get(id))) selected.set(id, prior.get(id));
+  }
+  return selected;
+}
+
+function retentionPolicyCutoverPreservesDecision(loaded, rule, id, selectedRevision, historical, original, priorRevision) {
+  if (!revisionsMatch("content", rule.reviewedSourceRevisions?.[id], selectedRevision)) return false;
+  const currentEntry = loaded.entries.find(({ record }) => record.id === id);
+  const priorEntry = historical.entries.find(({ record }) => record.id === id);
+  if (currentEntry?.record.type !== "policy" || priorEntry?.record.type !== "policy") return false;
+  const target = approvedCutoverReviewEntry(loaded, currentEntry);
+  const priorFuture = approvedCutoverReviewEntry(historical, priorEntry);
+  const priorFutureRevision = resourceReviewRevisionsSync(historical, [id], "legacy", false, null,
+    { ...original, reviewSourceMode: "approved-cutover" }).get(id);
+  const priorTarget = revisionsMatch("content", original.reviewedSourceRevisions?.[id], priorFutureRevision)
+    ? priorFuture : priorEntry;
+  if (!target || !priorTarget || target.record.id === priorTarget.record.id) return false;
+  const byId = new Map(loaded.resources.map((record) => [record.id, record]));
+  const seen = new Set();
+  let ancestor = target.record.supersedesId;
+  while (ancestor && ancestor !== priorTarget.record.id && !seen.has(ancestor)) {
+    seen.add(ancestor); ancestor = byId.get(ancestor)?.supersedesId;
+  }
+  if (ancestor !== priorTarget.record.id) return false;
+  const heading = sourceHeading(rule, id) || retentionPolicyHeading(loaded, target, rule);
+  const priorHeading = sourceHeading(original, id) || retentionPolicyHeading(historical, priorTarget, original);
+  if (!heading || !priorHeading) return false;
+  const metadata = (workspace, entry, selectedHeading, reviewer) => {
+    const value = JSON.parse(reviewSource(workspace, entry, "legacy", false, selectedHeading, reviewer));
+    // Identity, linked operating procedures and reporting governance have their
+    // own approvals. The exact new owner binding above must still cover them.
+    for (const field of ["id", "supersedesId", "relatedDocumentIds", "reportingRouteRequirements"]) delete value[field];
+    return JSON.stringify(value);
+  };
+  if (metadata(loaded, target, heading, rule) !== metadata(historical, priorTarget, priorHeading, original)) return false;
+  const sections = (workspace, entry, selectedHeading, reviewer) => reviewMarkdownEntries(workspace, entry, false, reviewer).map(({ path }) => {
+    const text = reviewMarkdownSource(workspace, path, entry.reviewCommit || workspace.historicalCommit, entry.reviewFiles);
+    return text === null ? null : reviewedMarkdownDecisionSection(text, selectedHeading);
+  });
+  const now = sections(loaded, target, heading, rule), before = sections(historical, priorTarget, priorHeading, original);
+  if (!now.length || now.some((section) => section === null) || JSON.stringify(now) !== JSON.stringify(before)) return false;
+  const sources = [...(target.record.sourceResourceIds || [])].sort();
+  if (JSON.stringify(sources) !== JSON.stringify([...(priorTarget.record.sourceResourceIds || [])].sort())) return false;
+  const nowDependencies = resourceReviewRevisionsSync(loaded, sources, "legacy", false, null, rule);
+  const priorDependencies = resourceReviewRevisionsSync(historical, sources, "legacy", false, historical.historicalCommit, original);
+  return sources.every((sourceId) => revisionsMatch("content", nowDependencies.get(sourceId), priorDependencies.get(sourceId)))
+    && Boolean(priorRevision);
+}
+
 function reviewerSourceKey(reviewer) {
   // These are the only reviewer facts used by source projection and section
   // selection. Rows with the same review basis can share their source graph.
-  return JSON.stringify([reviewer?.type || null, reviewer?.sourceSectionHeadings || null]);
+  return JSON.stringify([reviewer?.type || null, reviewer?.sourceSectionHeadings || null, reviewer?.reviewSourceMode || null]);
 }
 
 const historicalMarkdownSnapshot = Symbol("historical Markdown snapshot");
@@ -274,7 +351,7 @@ export function resourceReviewRevisionsSync(loaded, ids, scopeHashInput = "legac
   const review = (id, heading = null) => {
     const key = `${id}\0${heading || ""}`;
     if (revisions.has(key)) return revisions.get(key);
-    const entry = historicalCommit ? entries.get(id) : effectiveReviewEntry(loaded, entries.get(id));
+    const entry = historicalCommit ? entries.get(id) : effectiveReviewEntry(loaded, entries.get(id), reviewer);
     if (!entry || reviewing.has(key)) return null;
     reviewing.add(key);
     const decisionHeading = legacySource ? heading : heading || retentionPolicyHeading(loaded, entry, reviewer);
@@ -315,6 +392,11 @@ export function resourceReviewRevisionMatches(loaded, revisions, id, stored, rev
     : revisions.get(id);
   if (!current || !revisionDigest("content", stored)) return false;
   if (revisionsMatch("content", stored, current)) return true;
+  if (reviewer?.type === "retention-schedule-item" && modelSupports(loaded.model, "operating-preparation")) {
+    const prospective = resourceReviewRevisionsSync(loaded, [id], "legacy", false, null,
+      { ...reviewer, reviewSourceMode: "approved-cutover" }).get(id);
+    if (revisionsMatch("content", stored, prospective)) return true;
+  }
   const prior = resourceReviewRevisionsSync(loaded, [id], "legacy", false, null, reviewer, false).get(id);
   if (revisionsMatch("content", stored, prior)) return true;
   if (!sourceHeading(reviewer, id)) {
@@ -454,9 +536,10 @@ function reviewMarkdownEntries(loaded, entry, legacySource, reviewer = null) {
 
 const approvedReviewEntries = new WeakMap();
 
-function effectiveReviewEntry(loaded, entry) {
+function effectiveReviewEntry(loaded, entry, reviewer = null) {
   if (!entry || !loaded.root || !["policy", "document", "training"].includes(entry.record.type)) return entry;
   if (!modelSupports(loaded.model, "operating-preparation")) return legacyEffectiveReviewEntry(loaded, entry);
+  if (reviewer?.reviewSourceMode === "approved-cutover") return approvedCutoverReviewEntry(loaded, entry);
   const byId = calculationMemo(loaded, "governed-review-lookup", [], () =>
     registerGovernedLookup(new Map(loaded.resources.map((record) => [record.id, record])), loaded));
   const baseline = governedContentBaseline(entry.record, byId,
@@ -466,6 +549,49 @@ function effectiveReviewEntry(loaded, entry) {
   if (!source.commit) return source.entry || entry;
   return { ...(source.entry || entry), record: baseline, source: JSON.stringify(baseline),
     reviewCommit: source.commit, reviewFiles: source.loaded.historicalFiles };
+}
+
+// A prospective owner review selects exact independently approved content.
+// It does not activate that content or change any retained approval decision.
+function approvedCutoverReviewEntry(loaded, entry) {
+  const byId = calculationMemo(loaded, "approved-cutover-review-lookup", [], () =>
+    new Map(loaded.resources.map((record) => [record.id, record])));
+  const today = currentCalendarDate(loaded.workspace?.timezone || "UTC");
+  const lineage = new Set([entry.record.id]);
+  for (let changed = true; changed;) {
+    changed = false;
+    for (const record of loaded.resources) {
+      if (record.type === entry.record.type && lineage.has(record.supersedesId) && !lineage.has(record.id)) {
+        lineage.add(record.id); changed = true;
+      }
+    }
+  }
+  const approved = loaded.entries.filter(({ record }) => lineage.has(record.id)
+    && ["approved", "active"].includes(record.status) && record.approvedOn && record.approvedOn <= today
+    && partyPeople(record.approverIds || record.approvedByIds || [], byId).size > 0
+    && partiesIndependent(record.ownerIds || [], record.approverIds || record.approvedByIds || [], byId)
+    && [...partyPeople(record.approverIds || record.approvedByIds || [], byId)]
+      .every((id) => personWasActiveOn(byId.get(id), record.approvedOn))
+    && governedApprovalContentMatches(loaded, record));
+  const hasApprovedDescendant = (candidate) => approved.some(({ record }) => {
+    const seen = new Set();
+    for (let parent = record.supersedesId; parent && !seen.has(parent); parent = byId.get(parent)?.supersedesId) {
+      if (parent === candidate.record.id) return true;
+      seen.add(parent);
+    }
+    return false;
+  });
+  const latest = approved.filter((candidate) => !hasApprovedDescendant(candidate));
+  return latest.length === 1 ? latest[0] : null;
+}
+
+export function reviewSourceSelections(loaded, ids, reviewer = null) {
+  const entries = new Map(loaded.entries.map((entry) => [entry.record.id, entry]));
+  return ids.map((id) => {
+    const entry = effectiveReviewEntry(loaded, entries.get(id), reviewer);
+    return entry ? { resourceId: id, sourceId: entry.record.id, title: entry.record.title,
+      status: entry.record.status, ...(entry.record.approvedOn ? { approvedOn: entry.record.approvedOn } : {}) } : { resourceId: id, sourceId: null };
+  });
 }
 
 function legacyEffectiveReviewEntry(loaded, entry) {
@@ -508,6 +634,13 @@ export function reviewedMarkdownSection(source, heading) {
     reviewedMarkdownSectionUncached(source, heading));
 }
 
+// Keep the published binding format readable. Cutover equivalence compares the
+// selected decision and true ancestors only, never a preceding sibling section.
+export function reviewedMarkdownDecisionSection(source, heading) {
+  return calculationMemo(reviewedMarkdownDecisionSection, "decision-markdown-section", [source, heading], () =>
+    reviewedMarkdownSectionUncached(source, heading, true));
+}
+
 function parseReviewMarkdown(source) {
   return calculationMemo(parseReviewMarkdown, "parsed-markdown", [source], () => {
     const lines = source.split("\n");
@@ -530,7 +663,7 @@ function parseReviewMarkdown(source) {
   });
 }
 
-function reviewedMarkdownSectionUncached(source, heading) {
+function reviewedMarkdownSectionUncached(source, heading, trueAncestorsOnly = false) {
   if (!heading) return source;
   const wanted = heading.trim().replace(/^#{1,6}\s+/, "").toLowerCase();
   const { lines, headings, fencedLines } = parseReviewMarkdown(source);
@@ -542,6 +675,7 @@ function reviewedMarkdownSectionUncached(source, heading) {
     while (ancestors.length && ancestors.at(-1).level >= candidate.level) ancestors.pop();
     ancestors.push(candidate);
   }
+  if (trueAncestorsOnly) while (ancestors.length && ancestors.at(-1).level >= selected.level) ancestors.pop();
   const next = headings.find(({ index, level }) => index > selected.index && level <= selected.level);
   const context = ancestors.map(({ index }) => {
     const following = headings.find((candidate) => candidate.index > index);
