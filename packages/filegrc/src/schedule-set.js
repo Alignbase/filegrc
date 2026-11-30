@@ -73,13 +73,15 @@ export function scheduleSetWithoutExcludedWithdrawals(loaded, historical, review
       && previous?.status === "active" && previous.type === record.type) {
       const compared = { ...record, status: previous.status };
       delete compared.statusTransition;
+      delete compared.periodImpactReview;
       const original = { ...previous }; delete original.statusTransition;
+      delete original.periodImpactReview;
       const baseline = governedContentBaseline(record, registerGovernedLookup(byId, loaded), today, loaded.model);
       const successor = baseline;
       const approved = successor && previousById.get(successor.id);
       const design = (value) => {
         const result = { ...value };
-        for (const key of ["status", "approvedOn", "effectiveOn", "proposedEffectiveOn", "activationBasis", "activatedByIds", "activatedOn", "activatedContentRevisions", "statusTransition"]) delete result[key];
+        for (const key of ["status", "approvedOn", "effectiveOn", "proposedEffectiveOn", "activationBasis", "activatedByIds", "activatedOn", "activatedContentRevisions", "statusTransition", "periodImpactReview"]) delete result[key];
         return result;
       };
       if (isDeepStrictEqual(compared, original) && successor?.id !== record.id
