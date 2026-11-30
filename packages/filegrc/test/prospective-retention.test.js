@@ -4,6 +4,7 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { makeProspectiveRetentionWorkspace } from "./fixtures/prospective-retention.js";
+import { adoptWorkflowRuntime } from "./fixtures/workflow-runtime.js";
 import { captureCli, commitWorkspaceFiles, writeJson } from "./helpers.js";
 import { loadWorkspace } from "../src/workspace.js";
 import { applyResourceBatch, contentRevision } from "../src/files.js";
@@ -16,6 +17,7 @@ import { runCli } from "../src/cli.js";
 import { serveWorkspace } from "../src/index.js";
 import { retentionRuleRevision } from "../src/retention-applications.js";
 import { assessOperatingPreparation } from "../src/operating-preparation.js";
+import { scaffoldPeriodImpactReview, recordPeriodImpactReview } from "../src/period-impact.js";
 
 async function fixture(context, rowCount = 35) {
   const root = await mkdtemp(join(tmpdir(), "filegrc-prospective-retention-"));
@@ -89,7 +91,32 @@ test("explicit prospective owner review preserves independent approval through n
   acknowledgement.subjectResourceIds = [f.successorId]; acknowledgement.contentRevisions = {};
   assert.equal((await acknowledgementCheck()).complete, false, "Successor acknowledgement still binds exact current content");
   controls.forEach((control, index) => Object.assign(control, originalControls[index]));
+  await adoptWorkflowRuntime(f.root);
   await commitWorkspaceFiles(f.root, "Complete the actual successor cutover");
+  for (const resourceId of [f.policyId, f.successorId]) {
+    const impact = await scaffoldPeriodImpactReview(f.root, { resourceId });
+    Object.assign(impact.review, { reviewedByIds: ["person-example"], reviewedOn: f.today, effectiveOn: f.today,
+      conclusion: "no-material-change", rationale: "Reviewed the unchanged operating duties and exact approved successor adoption." });
+    await recordPeriodImpactReview(f.root, impact);
+    await commitWorkspaceFiles(f.root, "Record the owner continuity assessment");
+    loaded = await loadWorkspace(f.root);
+    for (const resourceType of ["retention-schedule-item", "obligation", "control"]) {
+      assert.equal(assessCollectionReview(loaded, resourceType).complete, true, `${resourceId}: ${resourceType} approval remains current`);
+    }
+    assert.deepEqual(await Promise.all(reviews.map(({ path }) => readFile(path, "utf8"))), approvalBytes,
+      "Owner impact decisions never rewrite independent approvals");
+  }
+  for (const resourceId of [f.policyId, f.successorId]) {
+    const entry = loaded.entries.find(({ record }) => record.id === resourceId);
+    await writeJson(entry.path, { ...entry.record, version: "changed-design" });
+    assert.equal(assessCollectionReview(await loadWorkspace(f.root), "obligation").complete, false,
+      "Impact bookkeeping never excuses a changed predecessor or successor design");
+    await writeJson(entry.path, entry.record);
+  }
+  const schedule = loaded.entries.find(({ record }) => record.type === "obligation" && record.recurrence?.mode === "calendar");
+  await writeJson(schedule.path, { ...schedule.record, recurrence: { ...schedule.record.recurrence, interval: 2 } });
+  assert.equal(assessCollectionReview(await loadWorkspace(f.root), "obligation").complete, false, "Changed cadence still requires independent review");
+  await writeJson(schedule.path, schedule.record);
   const repeated = await scaffoldCollectionReview(f.root, { resourceType: "retention-schedule-item" });
   await applyCollectionReview(f.root, { ...repeated, reviewedByIds: ["person-independent-approver-example"], reviewedOn: f.today,
     rationale: "Independently reviewed the current complete schedule again.", confirmed: true });
