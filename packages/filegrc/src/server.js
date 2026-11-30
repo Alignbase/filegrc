@@ -75,7 +75,7 @@ import { isWithin, relativeToWorkspace, resolveWorkspacePath } from "./paths.js"
 import { activatePolicies } from "./policy-activation.js";
 import { resolveProgram } from "./program.js";
 import { applyReconciliation, dismissReconciliation, planReconciliation } from "./reconciliation.js";
-import { resourceReviewRevisions } from "./retention.js";
+import { resourceReviewRevisions, reviewSourceSelections } from "./retention.js";
 import { createAppBootstrap, createAppState, createAppStateSection, createResourceDetail, createResourceHistory } from "./state.js";
 import { setupWorkspace } from "./setup.js";
 import { collectTimings, measureTiming, timingEnabled } from "./timing.js";
@@ -753,14 +753,22 @@ export function createFilegrcServer(input = process.cwd(), options = {}) {
           }
           sourceSectionHeadings[id] = heading;
         }
-        const revisions = await resourceReviewRevisions(loaded, ids, "legacy", { sourceSectionHeadings });
+        const reviewSourceMode = url.searchParams.get("basis");
+        const reviewerType = url.searchParams.get("reviewerType");
+        if (reviewSourceMode && (reviewSourceMode !== "approved-cutover" || reviewerType !== "retention-schedule-item")) {
+          return json(response, 400, { error: "Approved cutover bindings require a Retention Schedule Item review." });
+        }
+        const reviewer = { sourceSectionHeadings, ...(reviewerType === "retention-schedule-item" ? { type: reviewerType } : {}),
+          ...(reviewSourceMode ? { reviewSourceMode } : {}) };
+        const revisions = await resourceReviewRevisions(loaded, ids, "legacy", reviewer);
         const missing = ids.filter((id) => !revisions.has(id));
         if (missing.length) return json(response, 404, {
           error: missing.some((id) => sourceSectionHeadings[id])
             ? `A selected source heading is missing or ambiguous: ${missing.filter((id) => sourceSectionHeadings[id]).join(", ")}.`
             : `Resources not found: ${missing.join(", ")}.`
         });
-        return json(response, 200, { revisions: Object.fromEntries(revisions) });
+        return json(response, 200, { revisions: Object.fromEntries(revisions),
+          ...(reviewSourceMode ? { reviewBasis: reviewSourceMode, sourceSelections: reviewSourceSelections(loaded, ids, reviewer) } : {}) });
       }
       if (request.method === "PUT" && url.pathname === "/api/content") {
         const payload = await readJson(request);

@@ -9,7 +9,7 @@ import { previewWorkflowMutation } from "./workflow.js";
 import { loadWorkspace } from "./workspace.js";
 import { collectionRevisionMatches } from "./collection-revision.js";
 import { reviewHistoricalWorkspace, reviewHistoryContext } from "./historical-workspace.js";
-import { operatingRetentionReadWorkspace, resourceReviewRevisionsSync, retentionReviewResourceIds, retentionRuleIsCurrent, retentionSystemUses, retentionUses } from "./retention.js";
+import { operatingRetentionReadWorkspace, resourceReviewRevisionsSync, retentionDecisionSourceRevisions, retentionReviewResourceIds, retentionRuleIsCurrent, retentionSystemUses, retentionUses } from "./retention.js";
 import { appointmentWasAuthorizedOn, personWasActiveOn } from "./soc2.js";
 import { currentPartyPeople } from "./parties.js";
 import { createResource } from "./files.js";
@@ -54,11 +54,11 @@ function ruleMarkdown(loaded, rule) {
     catch (error) { if (error.code === "ENOENT") return { path, source: null }; throw error; }
   });
 }
-export function retentionRuleRevision(rule, loaded) {
-  return calculationMemo(loaded, "retention-approved-rule-signature", [rule.id], () => {
+export function retentionRuleRevision(rule, loaded, { semanticBasis = null } = {}) {
+  return calculationMemo(loaded, "retention-approved-rule-signature", [rule.id, semanticBasis?.workspace, semanticBasis?.rule], () => {
   const sourceIds = [rule.scheduleDocumentId, ...(rule.sourceResourceIds || []), ...(rule.informationTypeIds || [])].filter(Boolean);
   return digest({ rule: Object.fromEntries(RULE_FIELDS.map((key) => [key, rule[key] ?? null])),
-    markdown: ruleMarkdown(loaded, rule), approvedSources: Object.fromEntries(resourceReviewRevisionsSync(loaded, sourceIds, "legacy", false, null, rule)) });
+    markdown: ruleMarkdown(loaded, rule), approvedSources: Object.fromEntries(retentionDecisionSourceRevisions(loaded, rule, sourceIds, { stableRuleSemantics: true, semanticBasis })) });
   });
 }
 export function retentionApplicationScopeRevision(record, loaded = null) {
@@ -207,7 +207,7 @@ function retentionApplicationIssuesUncached(loaded, record, { includeStale = tru
     const operatingById = new Map(operating.resources.map((item) => [item.id, item]));
     const operatingRule = operatingById.get(record.ruleId);
     const revisions = operatingRule ? resourceReviewRevisionsSync(operating, retentionReviewResourceIds(operatingRule, operating)) : new Map();
-    if (!operatingRule || operatingRule.status !== "active" || retentionRuleRevision(operatingRule, operating) !== record.ruleRevision || !retentionRuleIsCurrent(operatingRule, revisions, operatingById, operating)) fail("The approved rule or a governing source changed. Review the material change independently before relying on this application.");
+    if (!operatingRule || operatingRule.status !== "active" || retentionRuleRevision(operatingRule, operating, { semanticBasis: { workspace: historical, rule: original } }) !== record.ruleRevision || !retentionRuleIsCurrent(operatingRule, revisions, operatingById, operating)) fail("The approved rule or a governing source changed. Review the material change independently before relying on this application.");
     if (Object.keys(record.reviewedScopeRevisions || {}).sort().join() !== [...(record.scopeResourceIds || [])].sort().join()
       || record.scopeResourceIds.some((id) => retentionApplicationScopeRevision(byId.get(id), loaded) !== record.reviewedScopeRevisions?.[id])) fail("Service data use, agreement or classification changed after the owner review. Retire and replace this applicability decision or request material rule review.");
   }

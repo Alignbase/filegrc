@@ -9,7 +9,7 @@ import { planApplicabilityReview, applyApplicabilityReview } from "../../src/bat
 import { applyCollectionReview } from "../../src/collection-review.js";
 import { currentCalendarDate } from "../../src/time.js";
 
-export async function makeRetentionActivationWorkspace(root, { priorBindings = false } = {}) {
+export async function makeRetentionActivationWorkspace(root, { priorBindings = false, prepareBeforeCommit = null } = {}) {
   await makeComprehensiveWorkspace(root, "11");
   let loaded = await loadWorkspace(root);
   const governed = loaded.entries.filter(({ record }) => ["policy", "document", "training"].includes(record.type));
@@ -29,6 +29,7 @@ export async function makeRetentionActivationWorkspace(root, { priorBindings = f
     record.proposedEffectiveOn = "2026-12-01";
     await writeJson(entry.path, record);
   }
+  if (prepareBeforeCommit) await prepareBeforeCommit(root);
   loaded = await loadWorkspace(root);
   const row = loaded.entries.find(({ record }) => record.type === "retention-schedule-item");
   row.record = {

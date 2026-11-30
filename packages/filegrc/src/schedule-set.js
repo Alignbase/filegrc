@@ -8,6 +8,7 @@ import { modelSupports } from "../model/index.js";
 import { recordBelongsToProgram } from "./program.js";
 import { currentPartyPeople, queueOwnerPeople } from "./parties.js";
 import { obligationRule } from "./obligation-rule.js";
+import { governedContentBaseline, registerGovernedLookup } from "./governed-content-baseline.js";
 
 export function scheduleSetRecords(loaded, program) {
   return calculationMemo(loaded, "schedule-set-records", [program], () => {
@@ -66,6 +67,27 @@ export function scheduleSetWithoutExcludedWithdrawals(loaded, historical, review
   let changed = false;
   const resources = loaded.resources.map((record) => {
     const previous = previousById.get(record.id);
+    // The reviewed design already includes this approved successor. Closing its
+    // predecessor after exact activation does not alter an adopted schedule.
+    if (["policy", "document", "training"].includes(record.type) && record.status === "superseded"
+      && previous?.status === "active" && previous.type === record.type) {
+      const compared = { ...record, status: previous.status };
+      delete compared.statusTransition;
+      const original = { ...previous }; delete original.statusTransition;
+      const baseline = governedContentBaseline(record, registerGovernedLookup(byId, loaded), today, loaded.model);
+      const successor = baseline;
+      const approved = successor && previousById.get(successor.id);
+      const design = (value) => {
+        const result = { ...value };
+        for (const key of ["status", "approvedOn", "effectiveOn", "proposedEffectiveOn", "activationBasis", "activatedByIds", "activatedOn", "activatedContentRevisions", "statusTransition"]) delete result[key];
+        return result;
+      };
+      if (isDeepStrictEqual(compared, original) && successor?.id !== record.id
+        && approved?.type === record.type && ["approved", "active"].includes(approved.status)
+        && isDeepStrictEqual(design(successor), design(approved))) {
+        changed = true; return previous;
+      }
+    }
     if (record.type !== "obligation-rule" || record.status !== "withdrawn"
       || excluded.get(record.id) !== record.obligationId
       || previous?.type !== "obligation-rule" || !["proposed", "approved"].includes(previous.status)

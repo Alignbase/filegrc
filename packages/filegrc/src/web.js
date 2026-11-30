@@ -5913,9 +5913,9 @@ function editorField(type, name, field, value, required, editing, oneOfRequired 
       return fieldWrap(name, "structured-object", label, requiredMark, control, "Fill only the details that apply.", required);
     }
     if (schema?.additionalProperties?.type === "string") {
-      control = stringMapEditor(value || {}, name, name === "reviewedSourceRevisions");
+      control = stringMapEditor(value || {}, name, name === "reviewedSourceRevisions", type === "retention-schedule-item");
       const mapHelp = name === "reviewedSourceRevisions"
-        ? "Bind the exact current JSON and Markdown revisions after reviewing every selected record."
+        ? "Bind exact current or independently approved cutover revisions after reviewing every selected record."
         : name === "sourceSectionHeadings"
           ? "Use a linked Policy or Document ID and its exact Markdown heading. The selected section governs this decision."
         : "Add one named value per row.";
@@ -6015,10 +6015,10 @@ function objectArrayItem(schema, value = {}) {
   return '<fieldset class="object-array-item"><legend>' + esc(humanize(schema?.title || "Relationship")) + '</legend><div class="structured-object-fields">' + objectPropertyFields(schema, value) + '</div><button type="button" class="text-button" data-remove-object-item>Remove</button></fieldset>';
 }
 
-function stringMapEditor(value = {}, name = "item", bindCurrent = false) {
+function stringMapEditor(value = {}, name = "item", bindCurrent = false, approvedCutover = false) {
   const entries = Object.entries(value);
   const row = ([key = "", item = ""] = []) => '<div class="string-map-row"><input data-map-key value="' + esc(key) + '" placeholder="Name"><input data-map-value value="' + esc(item) + '" placeholder="Value"><button type="button" class="text-button" data-remove-string-map aria-label="Remove ' + esc(humanize(name).toLowerCase()) + '">Remove</button></div>';
-  const bind = bindCurrent ? '<button type="button" class="button" data-bind-review-revisions>Bind current revisions</button>' : "";
+  const bind = bindCurrent ? '<button type="button" class="button" data-bind-review-revisions>Bind current revisions</button>' + (approvedCutover ? '<button type="button" class="button" data-bind-review-revisions data-review-source-mode="approved-cutover">Bind approved cutover revisions</button><p>Review the exact approved successors, governing relationships, data classes and legal duties before saving cutover bindings. Changed retention rules require independent review.</p>' : "") : "";
   return '<div class="string-map-editor"><div class="string-map-items">' + (entries.length ? entries.map(row).join("") : row()) + '</div><div class="string-map-actions">' + bind + '<button type="button" class="button" data-add-string-map>Add ' + esc(humanize(name).replace(/s$/, "").toLowerCase()) + '</button></div><template>' + row() + '</template></div>';
 }
 
@@ -6121,12 +6121,25 @@ async function bindCurrentReviewRevisions(dialog, button) {
     const sections = [...dialog.querySelectorAll('[data-field-group="sourceSectionHeadings"] .string-map-row')]
       .map((row) => [row.querySelector('[data-map-key]')?.value?.trim(), row.querySelector('[data-map-value]')?.value?.trim()])
       .filter(([id, heading]) => id && heading);
+    const reviewBasis = button.dataset.reviewSourceMode;
     const query = ids.map((id) => "id=" + encodeURIComponent(id))
-      .concat(sections.map(([id, heading]) => "section=" + encodeURIComponent(id + ":" + heading))).join("&");
+      .concat(sections.map(([id, heading]) => "section=" + encodeURIComponent(id + ":" + heading)))
+      .concat(mapping ? [] : ["reviewerType=retention-schedule-item"])
+      .concat(reviewBasis ? ["basis=" + encodeURIComponent(reviewBasis)] : []).join("&");
     const response = await localFetch("/api/review-revisions?" + query);
     if (!response.ok) throw new Error(await responseMessage(response));
-    const { revisions } = await response.json();
+    const { revisions, sourceSelections = [] } = await response.json();
     const editor = button.closest(".string-map-editor");
+    editor.querySelector("[data-approved-source-selection]")?.remove();
+    if (reviewBasis) {
+      const receipt = document.createElement("p");
+      receipt.dataset.approvedSourceSelection = "true";
+      receipt.textContent = "Approved cutover sources: " + sourceSelections.map((item) =>
+        item.resourceId + (item.sourceId !== item.resourceId ? " → " + item.sourceId : "")
+          + (item.approvedOn ? " (approved " + item.approvedOn + ")" : "")).join("; ")
+        + ". Save only after reviewing these sources and confirming that the unchanged retention rule fits. This does not activate them.";
+      editor.append(receipt);
+    }
     const items = editor.querySelector(".string-map-items");
     items.replaceChildren();
     for (const [key, value] of Object.entries(revisions)) {
@@ -6139,7 +6152,7 @@ async function bindCurrentReviewRevisions(dialog, button) {
     dialog.querySelector(".dialog-error").textContent = "";
   } finally {
     setButtonBusy(button, false);
-    if (bound) button.textContent = "Refresh current revisions";
+    if (bound) button.textContent = button.dataset.reviewSourceMode ? "Refresh approved cutover revisions" : "Refresh current revisions";
   }
 }
 

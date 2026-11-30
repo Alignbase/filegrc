@@ -79,7 +79,7 @@ import {
 import { amendedResourceView, scaffoldNonmaterialAmendment, saveNonmaterialAmendment } from "./nonmaterial-amendments.js";
 import { planProgramAmendment } from "./program-amendment.js";
 import { resolveProgram } from "./program.js";
-import { resourceReviewRevisions, retentionReviewResourceIds } from "./retention.js";
+import { resourceReviewRevisions, retentionReviewResourceIds, reviewSourceSelections } from "./retention.js";
 import { applyReconciliation, dismissReconciliation, planReconciliation } from "./reconciliation.js";
 import { markdownEntries } from "./resource-markdown.js";
 import { effectiveResourceStatus } from "./resource-status.js";
@@ -103,6 +103,7 @@ const BOOLEAN_FLAGS = new Set([
   "include-operating-preview",
   "allow-non-authoritative-writes",
   "apply",
+  "approved-cutover",
   "check-docs",
   "complete",
   "correct-finalized",
@@ -672,12 +673,16 @@ export async function runCli(argv = process.argv.slice(2)) {
         ? [...new Set([...(record.sourceResourceIds || []), ...(record.targetResourceIds || [])])]
         : null;
     if (!dependencyIds) throw new Error("Review bindings are available for Retention Schedule records and Requirement Mappings.");
-    const revisions = await resourceReviewRevisions(loaded, dependencyIds, "legacy", record);
+    if (flags["approved-cutover"] && record.type !== "retention-schedule-item") throw new Error("Approved cutover bindings are available only for Retention Schedule Items.");
+    const reviewer = flags["approved-cutover"] ? { ...record, reviewSourceMode: "approved-cutover" } : record;
+    const revisions = await resourceReviewRevisions(loaded, dependencyIds, "legacy", reviewer);
     const missingSectionIds = dependencyIds.filter((id) => Object.hasOwn(record.sourceSectionHeadings || {}, id) && !revisions.has(id));
     const result = {
       resource: { type: record.type, id: record.id, title: record.title },
       dependencyIds,
       reviewedSourceRevisions: Object.fromEntries(revisions),
+      ...(flags["approved-cutover"] ? { reviewBasis: "approved-cutover", sourceSelections: reviewSourceSelections(loaded, dependencyIds, reviewer),
+        guidance: "Review each exact approved successor, its selected source section, governing relationships, data classes and legal duties. Copy these bindings only after confirming the unchanged rule still fits. A material rule change needs independent schedule review. This command does not approve or activate content." } : {}),
       missingResourceIds: dependencyIds.filter((id) => !revisions.has(id) && !missingSectionIds.includes(id)),
       ...(missingSectionIds.length ? { missingSectionIds } : {})
     };
@@ -1528,7 +1533,7 @@ Usage:
   filegrc amend-nonmaterial <source-resource-id> --scaffold [--category label-correction|reporting-email-alias] [--field field.path]
   filegrc amend-nonmaterial <source-resource-id> <amendment.json> --preview|--yes [--json]
   filegrc program-amendment <source-resource-id> [--json]
-  filegrc review-bindings <retention-or-mapping-id> [--json]
+  filegrc review-bindings <retention-or-mapping-id> [--approved-cutover] [--json]
   filegrc evidence-map [--as-of YYYY-MM-DD] [--json]
   filegrc audit-readiness [audit-id] [--as-of YYYY-MM-DD] [--require-ready] [--json]
   filegrc prepare-audit <audit-id> [--json]
@@ -1711,11 +1716,15 @@ only reports review work. It does not infer or write management decisions.`);
   }
   if (command === "review-bindings") {
     console.log(`Usage:
-  filegrc review-bindings <retention-or-mapping-id> [--json]
+  filegrc review-bindings <retention-or-mapping-id> [--approved-cutover] [--json]
 
 Calculate the exact current source revisions required by an active Retention
 Schedule Item or Requirement Mapping. Copy reviewedSourceRevisions into the
-record only after management completes the review.`);
+record only after management completes the review.
+
+Use --approved-cutover for retention owner preparation against exact independently
+approved successor content before activation. Review changed governing relationships
+and duties; this does not approve a changed rule or activate its sources.`);
     return;
   }
   if (command === "workflow") {
