@@ -1591,7 +1591,7 @@ test("uses model-driven controls for fixed-shape object fields", () => {
   assert.match(APP_SCRIPT, /return fieldWrap\(name, "structured-object"/);
   assert.match(APP_STYLES, /\.structured-object-fields\{display:grid;grid-template-columns:repeat\(2,minmax\(0,1fr\)\)/);
   assert.match(APP_SCRIPT, /nested\?\.additionalProperties\?\.type === "string"/);
-  assert.match(APP_SCRIPT, /function stringMapEditor\(value = \{\}, name = "item", bindCurrent = false\)/);
+  assert.match(APP_SCRIPT, /function stringMapEditor\(value = \{\}, name = "item", bindCurrent = false(?:, [^)]*)?\)/);
   assert.match(APP_SCRIPT, /Bind current revisions/);
   assert.match(APP_SCRIPT, /function renderRetentionScheduleIssues\(\)/);
   assert.match(APP_SCRIPT, /function readStringMap\(container\)/);
