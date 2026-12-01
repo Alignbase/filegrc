@@ -2,6 +2,7 @@ import { reclassifyTemporalValidation } from "./temporal-diagnostics.js";
 import { governedContentBaseline, governedContentSource, registerGovernedLookup, governedContentCoversPeriod, governedApprovalContentMatches } from "./governed-content-baseline.js";
 import { assessReportingRoutePeriod } from "./reporting-route-sets.js";
 import { assessPeriodImpact } from "./period-impact.js";
+import { assessControlCoverage } from "./control-coverage.js";
 import { markdownEntries } from "./resource-markdown.js";
 import { supersededOperatingProofIds } from "./historical-operating-proof.js";
 import { currentPartyPeople, partiesIndependent } from "./parties.js";
@@ -876,10 +877,17 @@ async function assessPeriodHealth(loaded, options) {
       && !["not-applicable", "retired"].includes(record.status)
     ) {
       const startsOn = record.procedureEffectiveOn || record.effectiveOn;
-      if (record.status !== "implemented" || !startsOn || startsOn > coverage.start || (
+      const temporal = loaded.resources.some((item) => item.type === "control-coverage-review" && item.programId === target.id && item.controlId === record.id)
+        ? await assessControlCoverage(loaded, record, { programId: target.id, start: coverage.start, end: coverage.end, asOf: options.asOf }) : null;
+      if (temporal) for (const issue of temporal.issues) findings.push(periodFinding(
+        `period.control-coverage-review.${issue.resourceId}.${stableSuffix(issue.message)}`, "Review temporal Control coverage", issue.message,
+        "ready", { type: "control-coverage-review", id: issue.resourceId }, [{ kind: "command", command: `npx filegrc review-control-coverage ${record.id} --scaffold --json` }]));
+      if (temporal ? !temporal.complete : record.status !== "implemented" || !startsOn || startsOn > coverage.start || (
         record.retiredOn && record.retiredOn < coverage.end
       )) {
-        findings.push(periodGap(record, "control procedure", startsOn, coverage));
+        const gap = periodGap(record, "control procedure", startsOn, coverage);
+        if (loaded.model.resources["control-coverage-review"]) gap.actions.push({ kind: "command", command: `npx filegrc review-control-coverage ${record.id} --scaffold --json` });
+        findings.push(gap);
       }
     }
     if (

@@ -10,6 +10,7 @@ import { occurrenceCompletionContext } from "./obligation-completion-context.js"
 import { attestationBindingIssue } from "./attestation-integrity.js";
 import { calculationMemo, withAssessmentCache } from "./calculation-cache.js";
 import { retentionApplicationIssues } from "./retention-applications.js";
+import { controlCoverageReviewIssues } from "./control-coverage.js";
 import { nonmaterialAmendmentIssues } from "./nonmaterial-amendments.js";
 import { completionMatchesMember, assessCompletionForObligation, obligationScheduleRecurrence, calendarWindow, membershipIsFinal } from "./obligations.js";
 import { reportingCutoverIssues, scheduleCutoverIssues, historicalContentCutover } from "./activation-readiness.js";
@@ -114,7 +115,7 @@ async function validateWorkspaceUnmeasured(input, options) {
       if (cause.code !== "FILEGRC_VERSION_DRIFT") throw cause;
       diagnostics.push(error("snapshot-runtime-adoption-required", "package-lock.json", cause.message));
     }
-    if (version && runtimeCompatibilityLine(version) !== "0.21.x") diagnostics.push(error("snapshot-runtime-adoption-required", "package-lock.json", "Review-date snapshots and explicit period duties require adoption of FileGRC 0.21 before saving source records. Upgrade and verify every hosted reader first."));
+    if (version && !["0.21.x", "0.22.x"].includes(runtimeCompatibilityLine(version))) diagnostics.push(error("snapshot-runtime-adoption-required", "package-lock.json", "Review-date snapshots and explicit period duties require adoption of FileGRC 0.21 or 0.22 before saving source records. Upgrade and verify every hosted reader first."));
   }
   let reconciliation = null;
   const { byId } = indexResources(loaded.resources);
@@ -149,6 +150,9 @@ async function validateWorkspaceUnmeasured(input, options) {
 
   for (const entry of loaded.entries) {
     const { record } = entry;
+    if (record.type === "control-coverage-review") {
+      diagnostics.push(...(await controlCoverageReviewIssues(loaded, record, { includeStale: false })).map((item) => ({ ...item, path: `data/${entry.relativePath}` })));
+    }
     if (record.type === "retention-application") {
       diagnostics.push(...retentionApplicationIssues(loaded, record, { includeStale: false }).map((item) => ({ ...item, path: `data/${entry.relativePath}` })));
     }

@@ -27,8 +27,8 @@ function inDeclaredRange(declared, minimum, locked) {
   return actual.every((part, index) => part === start[index]);
 }
 
-export function workflowSourceRuntimeAdopted(loaded, commit = loaded.historicalCommit || null) {
-  const cacheKey = commit && `${loaded.root}\0${commit}`;
+export function workflowSourceRuntimeAdopted(loaded, commit = loaded.historicalCommit || null, minimumVersion = WORKFLOW_SOURCE_MINIMUM_VERSION) {
+  const cacheKey = commit && `${loaded.root}\0${commit}\0${minimumVersion}`;
   if (cacheKey && historicalPins.has(cacheKey)) return historicalPins.get(cacheKey);
   try {
     if (commit && !/^[a-f0-9]{40}$/i.test(commit)) return false;
@@ -38,8 +38,8 @@ export function workflowSourceRuntimeAdopted(loaded, commit = loaded.historicalC
     const minimum = typeof declared === "string" && /^(?:\^|~)?(\d+\.\d+\.\d+)$/.exec(declared)?.[1];
     const rootDeclaration = lock.packages?.[""]?.dependencies?.filegrc || lock.packages?.[""]?.devDependencies?.filegrc;
     const installed = lock.packages?.["node_modules/filegrc"];
-    const supported = rootDeclaration === declared && !installed?.link && atLeast(minimum, WORKFLOW_SOURCE_MINIMUM_VERSION)
-      && atLeast(installed?.version, WORKFLOW_SOURCE_MINIMUM_VERSION) && inDeclaredRange(declared, minimum, installed?.version);
+    const supported = rootDeclaration === declared && !installed?.link && atLeast(minimum, minimumVersion)
+      && atLeast(installed?.version, minimumVersion) && inDeclaredRange(declared, minimum, installed?.version);
     if (cacheKey) { historicalPins.set(cacheKey, supported); if (historicalPins.size > 512) historicalPins.delete(historicalPins.keys().next().value); }
     return supported;
   } catch { return false; }

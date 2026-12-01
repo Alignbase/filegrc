@@ -1,5 +1,6 @@
 import { exportDocumentPdf } from "./document-pdf.js";
 import { scaffoldPeriodImpactReview, previewPeriodImpactReview, recordPeriodImpactReview } from "./period-impact.js";
+import { scaffoldControlCoverageReview, saveControlCoverageReview } from "./control-coverage.js";
 import { scaffoldObligationRuleWithdrawal, previewObligationRuleWithdrawal, withdrawObligationRule } from "./obligation-rule-withdrawal.js";
 import { planWorkQueue, sourceDeadlineValidation } from "./work-queue.js";
 import { scaffoldObligationRuleCorrection, previewObligationRuleCorrection, correctObligationRule } from "./obligation-rule-correction.js";
@@ -401,6 +402,19 @@ export function createFilegrcServer(input = process.cwd(), options = {}) {
       if (request.method === "POST" && url.pathname === "/api/retention-applications/scaffold") {
         const payload = await readJson(request);
         return json(response, 200, await scaffoldRetentionApplication(input, payload.ruleId));
+      }
+      if (request.method === "POST" && url.pathname === "/api/control-coverage-reviews/scaffold") {
+        const payload = await readJson(request);
+        return json(response, 200, await scaffoldControlCoverageReview(input, { ...payload, programId: payload.programId || requestOptions.programId }));
+      }
+      if (request.method === "POST" && url.pathname === "/api/control-coverage-reviews/preview") {
+        return json(response, 200, await saveControlCoverageReview(input, await readJson(request), { preview: true }));
+      }
+      if (request.method === "POST" && url.pathname === "/api/control-coverage-reviews") {
+        const payload = await readJson(request);
+        return json(response, 201, await browserMutation(input, requestOptions, {
+          message: () => `Record bounded Control coverage: ${payload.record?.title}`
+        }, () => saveControlCoverageReview(input, payload)));
       }
       if (request.method === "POST" && url.pathname === "/api/retention-applications/preview") {
         return json(response, 200, await saveRetentionApplication(input, await readJson(request), { preview: true }));
@@ -1567,6 +1581,7 @@ function urlHost(host) {
 function statusFor(error) {
   if (error?.code === "FILEGRC_FINALIZED_PROOF") return 400;
   if (error?.code === "FILEGRC_RETENTION_APPLICATION") return 400;
+  if (error?.code === "FILEGRC_CONTROL_COVERAGE") return 400;
   if (error?.code === "FILEGRC_SOURCE_RUNTIME_ADOPTION") return 400;
   if (error?.code === "FILEGRC_ACTIVATION_NOT_READY") return 400;
   if (error?.code === "FILEGRC_STATE_EXPIRED") return 409;

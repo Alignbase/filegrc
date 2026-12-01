@@ -164,7 +164,7 @@ async function buildComprehensiveWorkspace(root, version) {
   const records = [];
 
   for (const [type, definition] of Object.entries(model.resources)) {
-    if (["reconciliation-dismissal", "nonmaterial-amendment", "retention-application"].includes(type)) continue;
+    if (["reconciliation-dismissal", "nonmaterial-amendment", "retention-application", "control-coverage-review"].includes(type)) continue;
     const record = {
       id: ids[type],
       type,

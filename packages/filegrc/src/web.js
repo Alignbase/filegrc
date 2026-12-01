@@ -3776,12 +3776,14 @@ function renderDetail(main, type, id, params = new URLSearchParams()) {
   if (entry.historyLoaded === false) loadResourceHistory(type, id);
   const fields = { ...state.model.commonFields, ...definition.fields };
   const withdrawnRuleLocked = type === "obligation-rule" && entry.record.status === "withdrawn";
+  const recordLocked = withdrawnRuleLocked || type === "control-coverage-review" && ["active", "retired"].includes(entry.record.status);
   const recordContent = recordContentDefinition(type);
   const narrative = recordNarrative(entry.record, fields);
   const narrativeNames = new Set(narrative.map(([name]) => name));
   const visible = Object.entries(entry.record).filter(([name]) => (
     !["id", "type", "title", "extensions"].includes(name)
     && name !== "periodImpactReview"
+    && !(type === "control-coverage-review" && ["sourceCommit", "sourceRevisions", "proofRevisions"].includes(name))
     && !fields[name]?.content
     && !narrativeNames.has(name)
   ));
@@ -3792,8 +3794,8 @@ function renderDetail(main, type, id, params = new URLSearchParams()) {
   const narrativeContent = narrative.length
     ? '<div class="content-label"><span>Record</span></div><div class="record-prose">' + narrative.map(([name, value]) => '<section><h3>' + esc(titleCase(fields[name]?.label || humanize(name))) + '</h3><p>' + esc(value) + '</p></section>').join("") + '</div>'
     : "";
-  const markdownContent = content.map(([name, item]) => '<article class="markdown"><div class="content-label"><span>' + esc(fieldLabel(type, name)) + ' · ' + esc(item.path) + '</span>' + (entry.pdfExport && !document.getElementById("filegrc-data") ? '<button class="text-button" type="button" data-download-pdf="' + esc(name) + '">Download PDF</button>' : "") + (!state.readOnly && !withdrawnRuleLocked ? '<button class="text-button" data-edit-content="' + esc(name) + '">Edit Markdown</button>' : "") + '</div>' + item.html + '</article>').join("");
-  const addRecordContent = recordContent && !entry.content[recordContent.slot] && !state.readOnly && !withdrawnRuleLocked
+  const markdownContent = content.map(([name, item]) => '<article class="markdown"><div class="content-label"><span>' + esc(fieldLabel(type, name)) + ' · ' + esc(item.path) + '</span>' + (entry.pdfExport && !document.getElementById("filegrc-data") ? '<button class="text-button" type="button" data-download-pdf="' + esc(name) + '">Download PDF</button>' : "") + (!state.readOnly && !recordLocked ? '<button class="text-button" data-edit-content="' + esc(name) + '">Edit Markdown</button>' : "") + '</div>' + item.html + '</article>').join("");
+  const addRecordContent = recordContent && !entry.content[recordContent.slot] && !state.readOnly && !recordLocked
     ? '<div class="record-content-action"><button class="button" type="button" id="add-record-content">Add Record Markdown</button></div>'
     : "";
   const hasRecordBody = Boolean(narrativeContent || markdownContent);
@@ -3841,6 +3843,8 @@ function renderDetail(main, type, id, params = new URLSearchParams()) {
   const amendmentAllowed = !state.readOnly && amendmentTarget && Object.values(state.model.nonmaterialAmendments || {}).some((rule) => rule.resourceTypes.includes(amendmentTarget.record.type))
     && (type !== "reporting-route-set" || ["approved", "proposed"].includes(entry.record.status));
   const retentionApplicationAction = !state.readOnly && type === "retention-schedule-item" && entry.record.status === "active" && state.model.resources["retention-application"] ? '<button class="button" type="button" data-apply-retention-rule>Apply approved rule</button>' : "";
+  const coverageReviewAction = !state.readOnly && ["control", "control-coverage-review"].includes(type) && state.model.resources["control-coverage-review"]
+    ? '<button class="button" type="button" data-review-control-coverage>' + (type === "control" ? "Review historical coverage" : "Record coverage correction") + '</button>' : "";
   const periodImpactAction = !state.readOnly && (entry.workflow?.findings || state.workflow?.findings)?.some(finding => finding.key === "period.change." + type + "." + entry.record.id && finding.state === "ready")
     ? '<button class="button" type="button" data-review-period-impact>Review period impact</button>' : "";
   const ruleWithdrawalAction = !state.readOnly && type === "obligation-rule"
@@ -3871,16 +3875,24 @@ function renderDetail(main, type, id, params = new URLSearchParams()) {
     metadataPanel: hasStructuredMetadata ? "" : recordFieldsPanel,
     attachmentPanel
   });
-  const mayDelete = !state.readOnly && !routeSetLocked && !withdrawnRuleLocked && !definition.singleton;
+  const mayDelete = !state.readOnly && !routeSetLocked && !recordLocked && !definition.singleton;
   const applicabilityStatus = state.applicabilityReviewStatuses?.[entry.record.id];
   const applicabilityAction = !state.readOnly && ["requirement", "control", "commitment", "complementary-control"].includes(type)
     && ["stale", "missing"].includes(applicabilityStatus)
     ? '<a class="button" href="#/resources/' + encodeURIComponent(type) + '?review=1">' + (applicabilityStatus === "stale" ? "Reconfirm" : "Review") + ' applicability</a>'
     : "";
   const recordMenu = '<details class="record-overflow"><summary aria-label="More record actions" title="More record actions"><svg viewBox="0 0 18 4" aria-hidden="true"><circle cx="2" cy="2" r="2"></circle><circle cx="9" cy="2" r="2"></circle><circle cx="16" cy="2" r="2"></circle></svg></summary><div class="record-overflow-menu" aria-label="Record actions"><button type="button" data-record-modal="info">Record info</button><button type="button" data-record-modal="connections">Connections</button><button type="button" data-record-modal="history"' + (entry.historyLoaded === false ? ' disabled' : '') + '>File history' + (entry.historyLoaded === false ? ' (loading)' : '') + '</button>' + (mayDelete ? '<div class="record-overflow-separator"></div><button class="danger-text" type="button" data-delete-resource>Delete record</button>' : '') + '</div></details>';
-  main.innerHTML = '<div class="page"><div class="detail-head"><div><div class="breadcrumbs header-breadcrumbs"><a href="' + collectionHref + '">' + esc(collectionLabel) + '</a><span>/</span><span>' + esc(entry.record.title) + '</span></div><h2>' + esc(titleCase(entry.nonmaterialView?.record.title || entry.record.title)) + '</h2></div><div class="actions">' + reportingRouteSetActions + periodImpactAction + ruleWithdrawalAction + ruleCorrectionAction + amendmentAction + retentionApplicationAction + auditCycleAction + auditPopulationCorrectionAction + (type === "audit" ? '<a class="button primary" href="#/audit-packet?auditId=' + encodeURIComponent(entry.record.id) + '">Audit Evidence &amp; Packet</a>' : "") + governanceActions + lifecycleActions + issueActions + applicabilityAction + addRecordContentAction + (!state.readOnly && !routeSetLocked && !withdrawnRuleLocked ? '<button class="button" id="edit-resource">Edit</button>' : "") + recordMenu + '</div></div>' + amendmentPanel + periodImpactPanel + ruleWithdrawalPanel + '<div class="detail-grid ' + (hasRecordBody ? "" : "detail-grid-structured") + (type === "control" ? " detail-control" : "") + '">' + detailMain + supportPanels + (hasStructuredMetadata ? recordFieldsPanel : "") + '</div></div>';
+  main.innerHTML = '<div class="page"><div class="detail-head"><div><div class="breadcrumbs header-breadcrumbs"><a href="' + collectionHref + '">' + esc(collectionLabel) + '</a><span>/</span><span>' + esc(entry.record.title) + '</span></div><h2>' + esc(titleCase(entry.nonmaterialView?.record.title || entry.record.title)) + '</h2></div><div class="actions">' + reportingRouteSetActions + periodImpactAction + ruleWithdrawalAction + ruleCorrectionAction + amendmentAction + retentionApplicationAction + coverageReviewAction + auditCycleAction + auditPopulationCorrectionAction + (type === "audit" ? '<a class="button primary" href="#/audit-packet?auditId=' + encodeURIComponent(entry.record.id) + '">Audit Evidence &amp; Packet</a>' : "") + governanceActions + lifecycleActions + issueActions + applicabilityAction + addRecordContentAction + (!state.readOnly && !routeSetLocked && !recordLocked ? '<button class="button" id="edit-resource">Edit</button>' : "") + recordMenu + '</div></div>' + amendmentPanel + periodImpactPanel + ruleWithdrawalPanel + '<div class="detail-grid ' + (hasRecordBody ? "" : "detail-grid-structured") + (type === "control" ? " detail-control" : "") + '">' + detailMain + supportPanels + (hasStructuredMetadata ? recordFieldsPanel : "") + '</div></div>';
   main.querySelectorAll("[data-completion-requirements]").forEach((button) => button.addEventListener("click", () => openCompletionRequirementsDialog(button.dataset.completionRequirements)));
   main.querySelector("[data-review-period-impact]")?.addEventListener("click", () => openPeriodImpactReview(entry.record.id));
+  main.querySelector("[data-review-control-coverage]")?.addEventListener("click", async () => {
+    try {
+      const scaffold = await fetchJson("/api/control-coverage-reviews/scaffold", { method: "POST", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ controlId: type === "control" ? entry.record.id : entry.record.controlId, programId: state.programId || entry.record.programId }) });
+      if (type === "control-coverage-review") scaffold.record.supersedesId = entry.record.id;
+      openEditor("control-coverage-review", null, { seed: scaffold.record, controlCoverageReview: true, saveLabel: "Preview and record review", description: scaffold.guidance });
+    } catch (error) { showError(error.message); }
+  });
   main.querySelector("[data-withdraw-obligation-rule]")?.addEventListener("click", () => openObligationRuleWithdrawal(entry.record.id));
   main.querySelector("[data-correct-obligation-rule]")?.addEventListener("click", () => openObligationRuleCorrection(entry.record.id));
   main.querySelector("[data-select-program-for-review]")?.addEventListener("click", () => {
@@ -5457,6 +5469,7 @@ function approvedRetentionRulePanel(rule) {
 }
 
 function openEditor(type, entry = null, options = {}) {
+  if (type === "control-coverage-review" && !entry) options.controlCoverageReview = true;
   const definition = state.model.resources[type];
   const fields = { ...state.model.commonFields, ...definition.fields };
   const record = structuredClone(entry?.record || seedRecord(type, definition));
@@ -5475,7 +5488,8 @@ function openEditor(type, entry = null, options = {}) {
   const oneOf = new Set(oneOfGroups.flatMap((group) => group.fields || []).filter((name) => !name.startsWith("$markdown:")));
   const hiddenFields = type === "retention-schedule-item" && modelSupports("retention-schedule-approval")
     ? new Set(["approvedByIds", "approvedOn"])
-    : type === "retention-application" ? new Set(["ruleRevision", "approvalRevision", "approvalCommit", "reviewedScopeRevisions", ...(options.retentionApplication ? ["ruleId", "approvalId"] : [])]) : new Set();
+    : type === "retention-application" ? new Set(["ruleRevision", "approvalRevision", "approvalCommit", "reviewedScopeRevisions", ...(options.retentionApplication ? ["ruleId", "approvalId"] : [])])
+    : type === "control-coverage-review" ? new Set(["sourceCommit", "sourceRevisions", "proofRevisions"]) : new Set();
   const activeOneOf = new Set(oneOfGroups
     .filter((group) => !group.when || conditionMatches(record, group.when))
     .flatMap((group) => group.fields || []));
@@ -5567,6 +5581,20 @@ function openEditor(type, entry = null, options = {}) {
         ? JSON.parse(dialog.querySelector(".advanced-editor textarea").value)
         : readGuidedRecord(dialog, record, fields);
       if (!advanced && options.occurrenceReview) applyOccurrenceMemberReview(dialog, updated, record);
+      if (options.controlCoverageReview) {
+        const previewResponse = await localFetch("/api/control-coverage-reviews/preview", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ record: updated }) });
+        if (!previewResponse.ok) throw new Error(await responseMessage(previewResponse));
+        const preview = await previewResponse.json();
+        const confirmed = await confirmAction({ kicker: "Closed historical interval", title: "Review exact coverage and proof", confirmLabel: "Record owner review",
+          message: preview.record.coverage.startsOn + " through " + preview.record.coverage.endsOn + ". " + humanize(preview.record.conclusion) + ". "
+            + "Control: " + referenceTitle(preview.record.controlId) + ". Scope: " + preview.record.scopeResourceIds.map(referenceTitle).join(", ") + ". "
+            + (preview.record.requiredFrom ? "Actual duty applicability: " + preview.record.requiredFrom + ". " : "")
+            + "Reviewed " + preview.record.reviewedOn + " by " + preview.record.reviewedByIds.map(referenceTitle).join(", ") + ". "
+            + "Duty sources: " + preview.record.sourceResourceIds.map(referenceTitle).join(", ") + ". "
+            + "Fixed proof: " + preview.proofSelections.map(referenceTitle).join(", ") + ". " + preview.record.evidenceLimitations + " " + preview.guidance });
+        if (!confirmed) return;
+        Object.assign(updated, preview.record);
+      }
       if (type === "policy" && updated.status === "active" && entry?.record.status !== "active") {
         throw new Error("Approve the Policy here, then activate it from the Step 3 Controls-page cutover.");
       }
@@ -5587,7 +5615,7 @@ function openEditor(type, entry = null, options = {}) {
           content[path] = recordContentSource.value;
         }
       }
-      const url = options.retentionApplication ? "/api/retention-applications" : options.occurrenceReconciliation
+      const url = options.controlCoverageReview ? "/api/control-coverage-reviews" : options.retentionApplication ? "/api/retention-applications" : options.occurrenceReconciliation
         ? "/api/obligation-occurrences"
         : options.auditPopulationCorrection
           ? "/api/audit-population-corrections"

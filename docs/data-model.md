@@ -168,7 +168,7 @@ Relationship fields use the named groups below. The registry expands each group 
 | `obligation-template` | `person`, `system`, `asset`, `document`, `control`, `policy`, `training`, `retention-schedule-item`, `requirement-mapping` |
 | `completion-record` | `access-grant`, `asset`, `control`, `document`, `evidence`, `control-test`, `finding`, `exception`, `action-item`, `policy-review`, `policy`, `attestation`, `meeting`, `risk-assessment`, `risk`, `vendor`, `vendor-review`, `access-review`, `vulnerability-scan`, `incident`, `exercise`, `backup-test`, `penetration-test`, `data-request`, `audit-population`, `audit-request`, `source-coverage`, `control-activity`, `retention-schedule-item`, `requirement-mapping` |
 | `event-subject` | `person`, `appointment`, `service-account`, `team`, `system`, `asset`, `document`, `policy`, `training`, `vendor`, `access-grant`, `vulnerability`, `incident`, `exception` |
-| `evidence-source-record` | `appointment`, `document`, `obligation`, `obligation-event`, `requirement`, `commitment`, `complementary-control`, `control`, `control-test`, `finding`, `exception`, `action-item`, `policy`, `policy-review`, `attestation`, `meeting`, `training`, `risk`, `risk-assessment`, `vendor`, `vendor-review`, `access-grant`, `access-review`, `vulnerability`, `vulnerability-scan`, `incident`, `exercise`, `backup-test`, `penetration-test`, `data-request`, `audit`, `audit-population`, `audit-request`, `source-coverage`, `control-activity`, `retention-schedule-item`, `requirement-mapping`, `obligation-rule`, `obligation-occurrence`, `reporting-route`, `reporting-route-set` |
+| `evidence-source-record` | `appointment`, `document`, `obligation`, `obligation-event`, `requirement`, `commitment`, `complementary-control`, `control`, `control-test`, `finding`, `exception`, `action-item`, `policy`, `policy-review`, `attestation`, `meeting`, `training`, `risk`, `risk-assessment`, `vendor`, `vendor-review`, `access-grant`, `access-review`, `vulnerability`, `vulnerability-scan`, `incident`, `exercise`, `backup-test`, `penetration-test`, `data-request`, `audit`, `audit-population`, `audit-request`, `source-coverage`, `control-activity`, `retention-schedule-item`, `requirement-mapping`, `obligation-rule`, `obligation-occurrence`, `reporting-route`, `reporting-route-set`, `control-coverage-review` |
 | `work-source` | `control`, `control-test`, `finding`, `exception`, `obligation`, `obligation-event`, `policy-review`, `meeting`, `risk`, `risk-assessment`, `vendor-review`, `access-review`, `vulnerability-scan`, `incident`, `exercise`, `backup-test`, `penetration-test`, `data-request`, `audit`, `audit-population`, `audit-request`, `source-coverage`, `control-activity`, `retention-schedule-item`, `requirement-mapping`, `obligation-rule`, `obligation-occurrence`, `reporting-route`, `reporting-route-set` |
 | `work-blocker` | `person`, `appointment`, `team`, `system`, `asset`, `document`, `evidence`, `obligation`, `obligation-event`, `control`, `control-test`, `finding`, `exception`, `action-item`, `policy`, `policy-review`, `training`, `risk`, `risk-assessment`, `vendor`, `vendor-review`, `access-grant`, `access-review`, `vulnerability`, `vulnerability-scan`, `incident`, `exercise`, `backup-test`, `penetration-test`, `data-request`, `audit`, `audit-population`, `audit-request`, `source-coverage`, `control-activity`, `retention-schedule-item`, `requirement-mapping`, `obligation-rule`, `obligation-occurrence`, `reporting-route`, `reporting-route-set` |
 
@@ -750,6 +750,14 @@ Key format: `namespace`.
 | `reviewedRevision` | string | Yes |  |
 | `reviewedTransitionKeys` | array of string | No |  |
 | `policyEventIds` | array of id | No | References: `obligation-event` |
+
+### `closed-coverage-period`
+
+| Property | Type | Required | Notes |
+| --- | --- | --- | --- |
+| `kind` | enum | Yes | Values: `range` |
+| `startsOn` | date | Yes |  |
+| `endsOn` | date | Yes |  |
 
 ## Common fields
 
@@ -1680,6 +1688,56 @@ Record Markdown: available when needed as an implicit companion file.
 | `approvalCommit` | string | Yes | Committed independent approval |
 | `statusTransition` | object (`status-transition`) | Conditional | Required when `status` is `retired`. Allowed when `status` is `retired`. |
 
+#### `control-coverage-review`
+
+A bounded owner operating assessment of actual Control duty applicability, predecessor coverage, a corroborated empty trigger population, or a real deficiency. It preserves actual implementation dates and independent approvals; it is not an auditor testing conclusion.
+
+Instructions: A bounded owner operating assessment of actual Control duty applicability, predecessor coverage, a corroborated empty trigger population, or a real deficiency. It preserves actual implementation dates and independent approvals; it is not an auditor testing conclusion.
+
+Policy basis: Use dated service, commitment and governing duty facts, retained source snapshots and fixed verified Evidence. New scope cannot excuse an earlier duty, later remediation, or a missing pre-launch gate. No-trigger operation does not waive continuous readiness. Auditors separately corroborate management assertions and test both predecessor and replacement intervals.
+
+Timing: Use review-control-coverage to scaffold, preview exact committed source/proof bindings and save. Adopt FileGRC 0.22.0 or newer in the dependency and lockfile and upgrade hosted readers before adding these optional model v13 records. Review only closed historical intervals; later scope after the interval does not assert earlier operation. Preserve committed decisions; record a dated successor for corrections or contradictory in-window facts.
+
+When reviewing:
+
+- Identify the actual duty and service population, including required readiness before launch.
+- State actual source-effective, discovery and review dates, and the exact closed interval inspected.
+- Distinguish an explicit management assertion from the actual source records inspected and state proof limitations. Both roles may be documented in one fixed reviewed artifact; neither is an independent auditor conclusion.
+- Preserve deficiencies and uncovered intervals; no policy, Control, independent approval or candidate period is changed.
+
+Path: `data/control-coverage-reviews/<id>.json`
+
+Record Markdown: available when needed as an implicit companion file.
+
+| Field | Type | Required | Notes |
+| --- | --- | --- | --- |
+| `status` | enum | Yes | Values: `planned`, `active`, `retired` |
+| `programId` | id | Yes | References: `program` |
+| `controlId` | id | Yes | References: `control` |
+| `coverage` | object (`closed-coverage-period`) | Yes | Closed historical interval |
+| `conclusion` | enum | Yes | Coverage conclusion Values: `new-scope`, `predecessor-covered`, `no-trigger`, `deficiency` |
+| `requiredFrom` | date | Conditional | Actual duty applicability date Required when `conclusion` is `new-scope` and `status` is `active`. |
+| `requirementIds` | array of id | Yes | Requirements addressed References: `requirement` |
+| `systemIds` | array of id | Yes | Systems addressed References: `system` |
+| `scopeResourceIds` | array of id | Yes | Actual duty population and boundaries References: `system`, `component`, `vendor`, `information-type`, `commitment` |
+| `sourceResourceIds` | array of id | Yes | Applicability and duty sources References: `policy`, `document`, `commitment`, `requirement`, `system`, `component`, `information-type`, `obligation`, `obligation-rule`, `risk-assessment`, `incident`, `data-request`, `control` |
+| `sourceSectionHeadings` | object (`string-map`) | No | Exact duty source sections |
+| `predecessorControlIds` | array of id | No | Predecessor Controls with retained operating proof References: `control` |
+| `assertionEvidenceIds` | array of id | No | Fixed management assertions References: `evidence` |
+| `corroboratingEvidenceIds` | array of id | No | Fixed corroborating source evidence References: `evidence` |
+| `reviewedByIds` | array of id | Yes | Actual owner reviewers References: `person` |
+| `reviewedOn` | date | Yes |  |
+| `discoveredOn` | date | Yes | Actual discovery or assessment date |
+| `rationale` | string | Yes | Actual applicability and continuity assessment |
+| `evidenceLimitations` | string | Yes | Proof method, boundaries and limitations |
+| `sourceCommit` | string | Yes | Exact committed source snapshot |
+| `sourceRevisions` | object (`string-map`) | Yes | Reviewed source bindings |
+| `proofRevisions` | object (`string-map`) | Yes | Fixed proof bindings |
+| `supersedesId` | id | No | Corrects or replaces earlier operating decision References: `control-coverage-review` |
+| `statusTransition` | object (`status-transition`) | Conditional | Required when `status` is `retired`. Allowed when `status` is `retired`. |
+| `predecessorRevisions` | object (`string-map`) | No | Exact historical predecessor/procedure commits |
+| `replacementEvidenceIds` | array of id | Conditional | Actual replacement operation baseline proof References: `evidence` Required when `status` is `active` and `conclusion` is `predecessor-covered`. |
+
 ### Risk
 
 #### `exception`
@@ -2477,7 +2535,7 @@ Markdown companions:
 | `verifierIds` | array of id | Conditional | Reviewed by References: `person` Required when `status` is `verified`. |
 | `verifiedOn` | date | Conditional | Reviewed on Required when `status` is `verified`. |
 | `expiresOn` | date | No |  |
-| `sourceResourceIds` | array of id | No | Relation group: `evidence-source-record`. References: `appointment`, `document`, `obligation`, `obligation-event`, `requirement`, `commitment`, `complementary-control`, `control`, `control-test`, `finding`, `exception`, `action-item`, `policy`, `policy-review`, `attestation`, `meeting`, `training`, `risk`, `risk-assessment`, `vendor`, `vendor-review`, `access-grant`, `access-review`, `vulnerability`, `vulnerability-scan`, `incident`, `exercise`, `backup-test`, `penetration-test`, `data-request`, `audit`, `audit-population`, `audit-request`, `source-coverage`, `control-activity`, `retention-schedule-item`, `requirement-mapping`, `obligation-rule`, `obligation-occurrence`, `reporting-route`, `reporting-route-set` |
+| `sourceResourceIds` | array of id | No | Relation group: `evidence-source-record`. References: `appointment`, `document`, `obligation`, `obligation-event`, `requirement`, `commitment`, `complementary-control`, `control`, `control-test`, `finding`, `exception`, `action-item`, `policy`, `policy-review`, `attestation`, `meeting`, `training`, `risk`, `risk-assessment`, `vendor`, `vendor-review`, `access-grant`, `access-review`, `vulnerability`, `vulnerability-scan`, `incident`, `exercise`, `backup-test`, `penetration-test`, `data-request`, `audit`, `audit-population`, `audit-request`, `source-coverage`, `control-activity`, `retention-schedule-item`, `requirement-mapping`, `obligation-rule`, `obligation-occurrence`, `reporting-route`, `reporting-route-set`, `control-coverage-review` |
 | `filePaths` | array of data-path | Conditional | Required when `sourceKind` is `file` and `status` is one of `collected`, `verified`, `withdrawn`. Allowed when `sourceKind` is one of `file`, `system`, `rendered-page`, `authored-record`, `component`. |
 | `externalReference` | object (`external-reference`) | Conditional | Required when `sourceKind` is `external-reference` and `status` is one of `collected`, `verified`, `withdrawn`. Allowed when `sourceKind` is one of `external-reference`, `system`, `component`. |
 | `sourceCommit` | string | Conditional | Required when `sourceKind` is `rendered-page` and `status` is one of `collected`, `verified`, `withdrawn`. |

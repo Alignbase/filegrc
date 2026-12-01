@@ -9931,6 +9931,273 @@
         "approvalCommit",
         "statusTransition"
       ]
+    },
+    "control-coverage-review": {
+      "title": "Control coverage review",
+      "pluralTitle": "Control coverage reviews",
+      "group": "governance",
+      "collection": "control-coverage-reviews",
+      "description": "A bounded owner operating assessment of actual Control duty applicability, predecessor coverage, a corroborated empty trigger population, or a real deficiency. It preserves actual implementation dates and independent approvals; it is not an auditor testing conclusion.",
+      "guidance": {
+        "policyBasis": "Use dated service, commitment and governing duty facts, retained source snapshots and fixed verified Evidence. New scope cannot excuse an earlier duty, later remediation, or a missing pre-launch gate. No-trigger operation does not waive continuous readiness. Auditors separately corroborate management assertions and test both predecessor and replacement intervals.",
+        "cadence": "Use review-control-coverage to scaffold, preview exact committed source/proof bindings and save. Adopt FileGRC 0.22.0 or newer in the dependency and lockfile and upgrade hosted readers before adding these optional model v13 records. Review only closed historical intervals; later scope after the interval does not assert earlier operation. Preserve committed decisions; record a dated successor for corrections or contradictory in-window facts.",
+        "reviewPoints": [
+          "Identify the actual duty and service population, including required readiness before launch.",
+          "State actual source-effective, discovery and review dates, and the exact closed interval inspected.",
+          "Distinguish an explicit management assertion from the actual source records inspected and state proof limitations. Both roles may be documented in one fixed reviewed artifact; neither is an independent auditor conclusion.",
+          "Preserve deficiencies and uncovered intervals; no policy, Control, independent approval or candidate period is changed."
+        ]
+      },
+      "required": [
+        "status",
+        "programId",
+        "controlId",
+        "coverage",
+        "conclusion",
+        "requirementIds",
+        "systemIds",
+        "scopeResourceIds",
+        "sourceResourceIds",
+        "reviewedByIds",
+        "reviewedOn",
+        "discoveredOn",
+        "rationale",
+        "evidenceLimitations",
+        "sourceCommit",
+        "sourceRevisions",
+        "proofRevisions"
+      ],
+      "fields": {
+        "status": {
+          "type": "enum",
+          "values": [
+            "planned",
+            "active",
+            "retired"
+          ],
+          "filter": true
+        },
+        "programId": {
+          "type": "id",
+          "relation": [
+            "program"
+          ]
+        },
+        "controlId": {
+          "type": "id",
+          "relation": [
+            "control"
+          ]
+        },
+        "coverage": {
+          "type": "object",
+          "objectType": "closed-coverage-period",
+          "label": "Closed historical interval"
+        },
+        "conclusion": {
+          "type": "enum",
+          "values": [
+            "new-scope",
+            "predecessor-covered",
+            "no-trigger",
+            "deficiency"
+          ],
+          "label": "Coverage conclusion",
+          "filter": true
+        },
+        "requiredFrom": {
+          "type": "date",
+          "label": "Actual duty applicability date",
+          "requiredWhen": {
+            "conclusion": "new-scope",
+            "status": "active"
+          }
+        },
+        "requirementIds": {
+          "type": "array",
+          "items": "id",
+          "relation": [
+            "requirement"
+          ],
+          "label": "Requirements addressed"
+        },
+        "systemIds": {
+          "type": "array",
+          "items": "id",
+          "relation": [
+            "system"
+          ],
+          "label": "Systems addressed"
+        },
+        "scopeResourceIds": {
+          "type": "array",
+          "items": "id",
+          "relation": [
+            "system",
+            "component",
+            "vendor",
+            "information-type",
+            "commitment"
+          ],
+          "label": "Actual duty population and boundaries"
+        },
+        "sourceResourceIds": {
+          "type": "array",
+          "items": "id",
+          "relation": [
+            "policy",
+            "document",
+            "commitment",
+            "requirement",
+            "system",
+            "component",
+            "information-type",
+            "obligation",
+            "obligation-rule",
+            "risk-assessment",
+            "incident",
+            "data-request",
+            "control"
+          ],
+          "label": "Applicability and duty sources"
+        },
+        "sourceSectionHeadings": {
+          "type": "object",
+          "objectType": "string-map",
+          "label": "Exact duty source sections"
+        },
+        "predecessorControlIds": {
+          "type": "array",
+          "items": "id",
+          "relation": [
+            "control"
+          ],
+          "label": "Predecessor Controls with retained operating proof"
+        },
+        "assertionEvidenceIds": {
+          "type": "array",
+          "items": "id",
+          "relation": [
+            "evidence"
+          ],
+          "label": "Fixed management assertions"
+        },
+        "corroboratingEvidenceIds": {
+          "type": "array",
+          "items": "id",
+          "relation": [
+            "evidence"
+          ],
+          "label": "Fixed corroborating source evidence"
+        },
+        "reviewedByIds": {
+          "type": "array",
+          "items": "id",
+          "relation": [
+            "person"
+          ],
+          "label": "Actual owner reviewers"
+        },
+        "reviewedOn": {
+          "type": "date"
+        },
+        "discoveredOn": {
+          "type": "date",
+          "label": "Actual discovery or assessment date"
+        },
+        "rationale": {
+          "type": "string",
+          "label": "Actual applicability and continuity assessment"
+        },
+        "evidenceLimitations": {
+          "type": "string",
+          "label": "Proof method, boundaries and limitations"
+        },
+        "sourceCommit": {
+          "type": "string",
+          "label": "Exact committed source snapshot"
+        },
+        "sourceRevisions": {
+          "type": "object",
+          "objectType": "string-map",
+          "label": "Reviewed source bindings"
+        },
+        "proofRevisions": {
+          "type": "object",
+          "objectType": "string-map",
+          "label": "Fixed proof bindings"
+        },
+        "supersedesId": {
+          "type": "id",
+          "relation": [
+            "control-coverage-review"
+          ],
+          "label": "Corrects or replaces earlier operating decision"
+        },
+        "statusTransition": {
+          "type": "object",
+          "objectType": "status-transition",
+          "requiredWhen": {
+            "status": "retired"
+          },
+          "allowedWhen": {
+            "status": "retired"
+          }
+        },
+        "predecessorRevisions": {
+          "type": "object",
+          "objectType": "string-map",
+          "label": "Exact historical predecessor/procedure commits"
+        },
+        "replacementEvidenceIds": {
+          "type": "array",
+          "items": "id",
+          "relation": [
+            "evidence"
+          ],
+          "label": "Actual replacement operation baseline proof",
+          "requiredWhen": {
+            "status": "active",
+            "conclusion": "predecessor-covered"
+          }
+        }
+      },
+      "listFields": [
+        "title",
+        "status",
+        "controlId",
+        "coverage",
+        "conclusion",
+        "reviewedOn"
+      ],
+      "formFields": [
+        "status",
+        "programId",
+        "controlId",
+        "coverage",
+        "conclusion",
+        "requiredFrom",
+        "requirementIds",
+        "systemIds",
+        "scopeResourceIds",
+        "sourceResourceIds",
+        "sourceSectionHeadings",
+        "predecessorControlIds",
+        "predecessorRevisions",
+        "assertionEvidenceIds",
+        "corroboratingEvidenceIds",
+        "replacementEvidenceIds",
+        "reviewedByIds",
+        "reviewedOn",
+        "discoveredOn",
+        "rationale",
+        "evidenceLimitations",
+        "sourceCommit",
+        "sourceRevisions",
+        "proofRevisions",
+        "supersedesId",
+        "statusTransition"
+      ]
     }
   },
   "primitives": {
@@ -10146,7 +10413,8 @@
       "obligation-rule",
       "obligation-occurrence",
       "reporting-route",
-      "reporting-route-set"
+      "reporting-route-set",
+      "control-coverage-review"
     ],
     "work-source": [
       "control",
@@ -11924,6 +12192,28 @@
           "relation": [
             "obligation-event"
           ]
+        }
+      }
+    },
+    "closed-coverage-period": {
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "startsOn",
+        "endsOn"
+      ],
+      "properties": {
+        "kind": {
+          "type": "enum",
+          "values": [
+            "range"
+          ]
+        },
+        "startsOn": {
+          "type": "date"
+        },
+        "endsOn": {
+          "type": "date"
         }
       }
     }

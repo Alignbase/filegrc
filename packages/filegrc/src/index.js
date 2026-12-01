@@ -1,4 +1,5 @@
 export { scaffoldPeriodImpactReview, previewPeriodImpactReview, recordPeriodImpactReview } from "./period-impact.js";
+export { scaffoldControlCoverageReview, saveControlCoverageReview, assessControlCoverage, controlCoverageReviewIssues } from "./control-coverage.js";
 export { scaffoldObligationRuleWithdrawal, previewObligationRuleWithdrawal, withdrawObligationRule } from "./obligation-rule-withdrawal.js";
 export { planWorkQueue } from "./work-queue.js";
 export {
