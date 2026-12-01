@@ -2,7 +2,7 @@
 
 An evolving Program can introduce a duty or replace a procedure during a candidate period. Keep the actual implementation dates and earlier approved records. A Control coverage review records management's bounded assessment of the earlier interval, with fixed proof and exact committed source facts. Without a review, FileGRC retains its existing whole-period coverage checks.
 
-This optional model v13 resource requires FileGRC 0.22.0 or later. Upgrade every editable local, hosted and service reader, including the workspace manifest and lockfile, before adopting it. No migration or existing-record reapproval is required. Older compatibility lines reject the upgraded workspace before writing.
+This optional model v13 resource requires FileGRC 0.22.1 or later. Upgrade every editable local, hosted and service reader, including the workspace manifest and lockfile, before adopting it. No migration or existing-record reapproval is required. Older compatibility lines reject the upgraded workspace before writing.
 
 Open a Control and choose **Review historical coverage**, or use:
 
@@ -13,6 +13,8 @@ npx filegrc review-control-coverage CONTROL_ID /tmp/coverage.json --preview --js
 # Save the exact record returned by preview, including its calculated bindings.
 npx filegrc review-control-coverage CONTROL_ID /tmp/coverage-preview.json --yes --json
 ```
+
+Coverage dates and timestamp boundaries use the committed Workspace timezone. A timezone change requires a fresh owner assessment; the original source snapshot retains its earlier calendar context.
 
 Commit the duty sources and fixed Evidence first. The review interval must have ended before the actual review date. Preview binds source revisions, selected duties and exact Markdown sections, reviewer authority, and immutable proof to the committed snapshot. The browser uses the same preview and save functions.
 

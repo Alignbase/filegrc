@@ -4,6 +4,7 @@ import { mkdtemp, readFile, rm, writeFile, mkdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { makeControlCoverageWorkspace } from "./fixtures/control-coverage.js";
+import { adoptWorkflowRuntime } from "./fixtures/workflow-runtime.js";
 import { loadWorkspace } from "../src/workspace.js";
 import { saveControlCoverageReview, assessControlCoverage, controlCoverageReviewIssues } from "../src/control-coverage.js";
 import { assessCollectionReview } from "../src/collection-review.js";
@@ -182,9 +183,15 @@ test("later dated scope is distinct from an in-window contradiction, and native 
   assert.ok(altered.diagnostics.some(({ code }) => code === "invalid-control-coverage-review"));
 });
 
-test("the optional source requires the 0.22 reader while unchanged prior lines remain readable", () => {
+test("the optional source requires the corrected 0.22.1 reader while unchanged prior lines remain readable", async (context) => {
   assert.equal(assessRuntimeCompatibility("0.21.24", "0.22.0").compatible, false);
   for (const pin of ["0.18.0", "0.19.2", "0.20.0", "0.21.24", "0.22.0"]) assert.equal(assessRuntimeCompatibility("0.22.0", pin).compatible, true, pin);
+  const f = await fixture(context);
+  await adoptWorkflowRuntime(f.root, "0.22.0");
+  await assert.rejects(saveControlCoverageReview(f.root, f.payload, { preview: true }), /Adopt FileGRC 0\.22\.1/);
+  await adoptWorkflowRuntime(f.root, "0.22.1");
+  const preview = await saveControlCoverageReview(f.root, f.payload, { preview: true });
+  assert.equal(preview.timezone, (await loadWorkspace(f.root)).workspace.timezone);
 });
 
 test("later discovery with unknown occurrence does not prove an incident happened after the closed window", async (context) => {
@@ -196,9 +203,33 @@ test("later discovery with unknown occurrence does not prove an incident happene
   await writeJson(join(f.root, "data/incidents", `${incident.id}.json`), incident);
   await commitWorkspaceFiles(f.root, "Record the actual discovery without inventing an occurrence date");
   assert.equal((await assessment(f)).complete, false);
-  await writeJson(join(f.root, "data/incidents", `${incident.id}.json`), { ...incident, occurredAt: `${f.today}T00:30:00Z` });
+  await writeJson(join(f.root, "data/incidents", `${incident.id}.json`), { ...incident, occurredAt: `${f.today}T15:00:00Z` });
   await commitWorkspaceFiles(f.root, "Record the corroborated actual later occurrence time");
   assert.equal((await assessment(f)).complete, true, "A proven later occurrence does not retroactively alter the closed interval");
+  let loaded = await loadWorkspace(f.root);
+  let entry = loaded.entries.find(({ record }) => record.id === incident.id);
+  await updateResource(f.root, "incident", incident.id, { ...entry.record, occurredAt: `${f.today}T00:30:00+14:00` }, { expectedRevision: contentRevision(entry.source) });
+  await commitWorkspaceFiles(f.root, "Correct the actual occurrence inside the earlier Program-calendar day");
+  assert.equal((await assessment(f)).complete, false, "A later written timestamp date cannot hide an occurrence inside the closed interval");
+  loaded = await loadWorkspace(f.root);
+  entry = loaded.entries.find(({ record }) => record.id === incident.id);
+  await updateResource(f.root, "incident", incident.id, { ...entry.record, occurredAt: `${f.coverage.endsOn}T23:30:00-12:00` }, { expectedRevision: contentRevision(entry.source) });
+  await commitWorkspaceFiles(f.root, "Retain the corroborated actual instant after the closed Program-calendar interval");
+  assert.equal((await assessment(f)).complete, true, "An earlier written date can represent a genuinely later instant");
+});
+
+test("the exact reviewed Program timezone remains bound to historical coverage", async (context) => {
+  const f = await fixture(context);
+  await save(f);
+  let loaded = await loadWorkspace(f.root);
+  const timezone = loaded.workspace.timezone === "Pacific/Kiritimati" ? "America/Chicago" : "Pacific/Kiritimati";
+  // Isolate this calculation from the separate Collection Review calendar gates.
+  loaded.workspace = { ...loaded.workspace, timezone };
+  const result = await assessControlCoverage(loaded, loaded.resources.find(({ id }) => id === f.addedControlId), {
+    programId: f.payload.record.programId, start: f.coverage.startsOn, end: f.today, asOf: f.today
+  });
+  assert.equal(result.complete, false);
+  assert.ok(result.issues.some(({ message }) => message.includes(f.payload.record.programId)), "The reviewed calendar cannot silently reinterpret the closed interval");
 });
 
 test("no-trigger management evidence does not waive readiness, omit assertion, or predict future zero populations", async (context) => {
