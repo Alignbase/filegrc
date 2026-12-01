@@ -65,3 +65,5 @@ The nonmaterial amendment workflow is available from FileGRC 0.19.0 with model v
 Periodic reviews, population cutoffs, and whole-period proof have separate meanings. See the [Obligation population timing guide](https://github.com/Alignbase/filegrc/blob/main/docs/obligation-population-timing.md) before choosing or correcting a schedule.
 
 When duties or procedures change during a period, use [time-bound Control coverage](https://github.com/Alignbase/filegrc/blob/main/docs/time-bound-control-coverage.md) to retain actual dates, prior operating proof, and a bounded owner assessment without rewriting independent approvals.
+
+For a later owner schedule choice, use a [decision-scoped approval change assessment](https://github.com/Alignbase/filegrc/blob/main/docs/decision-scoped-approval-changes.md) to check exact conformance while preserving the original independent decision. Unsupported changes retain their normal review.

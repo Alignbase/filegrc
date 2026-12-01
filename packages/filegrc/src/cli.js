@@ -1,3 +1,4 @@
+import { scaffoldApprovalChangeAssessment, previewApprovalChangeAssessment, recordApprovalChangeAssessment } from "./approval-change-assessment.js";
 import { exportDocumentPdf, writeDocumentPdf } from "./document-pdf.js";
 import { writeReviewPayload, summarizeCollectionReview } from "./collection-review-handoff.js";
 import { scaffoldPeriodImpactReview, previewPeriodImpactReview, recordPeriodImpactReview } from "./period-impact.js";
@@ -1113,6 +1114,20 @@ export async function runCli(argv = process.argv.slice(2)) {
     else console.log(`Activated obligation-rule/${ruleId}`);
     return result;
   }
+  if (command === "assess-approval-change") {
+    const [approvalId, file] = positionals;
+    if (!approvalId) throw new Error("An original Collection Review ID is required.");
+    if (flags.scaffold) {
+      const result = await scaffoldApprovalChangeAssessment(root, { approvalId });
+      console.log(JSON.stringify(result, null, 2)); return result;
+    }
+    if (!file || !flags.preview && !flags.yes) throw new Error("Pass an owner assessment payload and --preview or --yes.");
+    const source = await readSetupPayload(file), payload = source.payload || source;
+    if (payload.record?.approvalId !== approvalId) throw new Error("The assessment must bind the requested original approval.");
+    const result = flags.preview ? await previewApprovalChangeAssessment(root, payload)
+      : await withWorkflowDelta(root, () => recordApprovalChangeAssessment(root, payload));
+    console.log(JSON.stringify(result, null, 2)); return result;
+  }
   if (command === "review-control-coverage") {
     const [controlId, file] = positionals;
     if (!controlId) throw new Error("A Control ID is required.");
@@ -1574,6 +1589,7 @@ Usage:
   filegrc create <mutation.json|-> [--json]
   filegrc complete <obligation-id> --scaffold --window-start YYYY-MM-DD [--program program-id] [--completed-on YYYY-MM-DD] [--population-as-of YYYY-MM-DD]
   filegrc complete <obligation-id> <completion-record.json|-> [--population-as-of YYYY-MM-DD] [--expected-revision hash] [--json]
+  filegrc assess-approval-change <review-id> [payload.json] [--scaffold | --preview | --yes] [--json]
   filegrc review-control-coverage <control-id> [payload.json] [--scaffold | --preview | --yes] [--json]
   filegrc review-period-impact <resource-id> [payload.json] [--scaffold | --preview | --yes] [--json]
   filegrc withdraw-obligation-rule <rule-id> [payload.json] [--scaffold | --preview | --yes] [--json]
@@ -1943,6 +1959,7 @@ function agentOverview(model, connection) {
     create: "filegrc create <mutation.json>",
     complete: "filegrc complete <obligation-id> <completion-mutation.json>",
     reviewPeriodImpact: "filegrc review-period-impact <resource-id> [--scaffold | <review.json|-> --preview | <review.json|-> --yes] --json",
+    assessApprovalChange: "filegrc assess-approval-change <review-id> [--scaffold | <assessment.json|-> --preview | <assessment.json|-> --yes] --json",
     reviewControlCoverage: "filegrc review-control-coverage <control-id> [--scaffold | <review.json|-> --preview | <review.json|-> --yes] --program PROGRAM_ID --json",
     withdrawObligationRule: "filegrc withdraw-obligation-rule <rule-id> [--scaffold | <withdrawal.json|-> --preview | <withdrawal.json|-> --yes] --json",
     correctObligationRule: "filegrc correct-obligation-rule <rule-id> [--scaffold | <correction.json|-> --preview | <correction.json|-> --yes] --json",

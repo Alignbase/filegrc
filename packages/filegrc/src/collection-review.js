@@ -1,3 +1,5 @@
+import { assessedApprovalProjection } from "./approval-change-assessment.js";
+import { reviewHistoryContext, reviewHistoricalWorkspace } from "./historical-workspace.js";
 import { reviewPayloadPath } from "./collection-review-handoff.js";
 import { scheduleReviewPacket, expandedScheduleDecisions } from "./schedule-review-packet.js";
 import { firstOperatingTasks } from "./operating-preparation.js";
@@ -107,8 +109,11 @@ function assessCollectionReviewUncached(loaded, resourceType, options) {
     : resourceType === "retention-schedule-item" && modelSupports(loaded.model, "retention-schedule-approval")
       ? assessRetentionScheduleReviewers(loaded, records)
       : null;
+  const approvalBasis = resourceType === "obligation" && review?.scopeRevision
+    ? reviewHistoricalWorkspace(reviewHistoryContext(loaded.root, loaded), review.scopeRevision) : null;
+  const changeAssessment = approvalBasis ? assessedApprovalProjection(loaded, approvalBasis, review) : { loaded, assessments: [] };
   const approvalIssues = resourceType === "obligation"
-    ? scheduleSetIssues(loaded, program, review)
+    ? scheduleSetIssues(changeAssessment.loaded, program, review)
     : resourceType === "retention-schedule-item" && modelSupports(loaded.model, "retention-schedule-approval")
     ? retentionScheduleApprovalIssues(loaded, retentionScope, records, {
         informationTypesReviewed: retentionScope.programIds.every((id) => (
@@ -166,6 +171,7 @@ function assessCollectionReviewUncached(loaded, resourceType, options) {
     ...(resourceType === "retention-schedule-item" ? { retentionApplications: loaded.resources.filter((item) => item.type === "retention-application" && item.status === "active").map((item) => ({ id: item.id, title: item.title, ruleId: item.ruleId, scopeResourceIds: item.scopeResourceIds, reviewedById: item.reviewedById, reviewedOn: item.reviewedOn })) } : {}),
     review,
     reviewRevision,
+    approvalChangeAssessments: changeAssessment.assessments,
     reviewEntries,
     collectionRevision: currentRevision,
     changesSinceReview,

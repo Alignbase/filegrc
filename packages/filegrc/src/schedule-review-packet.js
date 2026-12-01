@@ -1,3 +1,4 @@
+import { assessedApprovalProjection } from "./approval-change-assessment.js";
 import { calculationMemo } from "./calculation-cache.js";
 import { collectionRevision, collectionRevisionMatches } from "./collection-revision.js";
 import { reviewHistoricalWorkspace, reviewHistoryContext } from "./historical-workspace.js";
@@ -26,6 +27,7 @@ export function scheduleReviewPacket(loaded, program, review, reviewRevision, as
       && JSON.stringify(priorPopulation) === JSON.stringify([...(review.populationResourceIds || [])].sort())
       && !scheduleSetIssues(before, priorProgram, review).length
       && collectionRevisionMatches(before, "obligation", review.collectionRevision, { programId: program.id, historicalCommit: review.scopeRevision }));
+    const ownerAssessments = trusted ? assessedApprovalProjection(loaded, before, review).assessments : [];
     const byId = resourceIndex(loaded.resources).byId;
     const priorById = trusted ? resourceIndex(before.resources).byId : new Map();
     const rows = scheduleSetRecords(loaded, program).map((record) => {
@@ -34,7 +36,8 @@ export function scheduleReviewPacket(loaded, program, review, reviewRevision, as
       const unchanged = Boolean(prior && decision && revisionsMatch("collection",
         collectionRevision(loaded, "obligation", { programId: program.id, obligationIds: [record.id] }),
         collectionRevision(before, "obligation", { programId: program.id, obligationIds: [record.id], historicalCommit: review.scopeRevision })));
-      return { obligationId: record.id, title: record.title, state: unchanged ? "unchanged" : prior ? "changed" : trusted ? "added" : "review-required",
+      const ownerAssessment = ownerAssessments.find(item => item.decisions.some(decision => decision.resourceId === record.id));
+      return { obligationId: record.id, title: record.title, ...(ownerAssessment ? { ownerChangeAssessment: { id: ownerAssessment.assessment.id, reviewedByIds: ownerAssessment.assessment.reviewedByIds, reviewedOn: ownerAssessment.assessment.reviewedOn, rationale: ownerAssessment.assessment.rationale, originalIndependentApprovalId: review.id, originalIndependentReviewedOn: review.reviewedOn } } : {}), state: ownerAssessment ? "owner-assessed" : unchanged ? "unchanged" : prior ? "changed" : trusted ? "added" : "review-required",
         current: scheduleFacts(record, byId, loaded, asOf, unchanged),
         ...(prior && !unchanged ? { previous: scheduleFacts(prior, priorById, before, asOf) } : {}),
         ...(decision ? { priorDecision: { disposition: decision.disposition, ...(!unchanged && decision.ruleId ? { ruleId: decision.ruleId } : {}),
@@ -42,7 +45,7 @@ export function scheduleReviewPacket(loaded, program, review, reviewRevision, as
           ...(decision.excludedRuleIds?.length ? { excludedRuleIds: decision.excludedRuleIds } : {}),
           ...(!unchanged ? { readCommand: `npx filegrc get ${review.id} --json` } : {}) } } : {}) };
     });
-    return { asOf, historyAvailable: trusted, timingBasis: "Configured rule windows at the stated as-of date. Work Queue eligibility and frozen occurrences remain authoritative for actual completion.",
+    return { asOf, historyAvailable: trusted, ownerChangeAssessments: ownerAssessments, timingBasis: "Configured rule windows at the stated as-of date. Work Queue eligibility and frozen occurrences remain authoritative for actual completion.",
       ...(trusted ? { priorReview: { id: review.id, reviewedOn: review.reviewedOn, reviewedByIds: review.reviewedByIds,
         scopeRevision: review.scopeRevision, readCommand: `npx filegrc get ${review.id} --json` } } : {}),
       expectedPriorReviewRevision: reviewRevision || null,

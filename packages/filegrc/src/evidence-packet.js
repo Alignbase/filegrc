@@ -1,3 +1,5 @@
+import { assessedApprovalProjection } from "./approval-change-assessment.js";
+import { reviewHistoryContext, reviewHistoricalWorkspace } from "./historical-workspace.js";
 import { governedContentBaseline, governedContentSource, governedMarkdownSource, registerGovernedLookup, governedContentCoversPeriod } from "./governed-content-baseline.js";
 import { createHash } from "node:crypto";
 import { createReadStream } from "node:fs";
@@ -494,6 +496,10 @@ export async function prepareEvidencePacket(input, options = {}) {
       errors: errorCount,
       warnings: warningCount
     },
+    approvalChangeAssessments: loaded.resources.filter(record => record.type === "collection-review" && record.resourceType === "obligation" && record.status === "active" && record.scopeResourceIds?.includes(program?.id)).flatMap(review => {
+      const historical = reviewHistoricalWorkspace(reviewHistoryContext(loaded.root, loaded), review.scopeRevision);
+      return historical ? assessedApprovalProjection(loaded, historical, review).assessments : [];
+    }),
     datedRecords: datedRecords.sort((a, b) => a.primaryDate.localeCompare(b.primaryDate) || byTitle(a, b)),
     filegrcRecords: filegrcRecords.sort((a, b) => a.primaryDate.localeCompare(b.primaryDate) || byTitle(a, b)),
     policies: [...policyIds].map((id) => recordSummary(byId.get(id))).filter(Boolean).sort(byTitle),
@@ -631,6 +637,7 @@ function recordRelevantToAudit(record, audit, byId, seen = new Set()) {
   if (record.id === audit.id || record.auditId === audit.id || (record.auditIds || []).includes(audit.id)) return true;
   if (record.auditId && record.auditId !== audit.id) return false;
   if ((record.auditIds || []).length) return false;
+  if (record.type === "approval-change-assessment" && record.resourceIds?.some(id => recordRelevantToAudit(byId.get(id), audit, byId, new Set(seen)))) return true;
   if (audit.programScope && audit.programId && record.programId) return record.programId === audit.programId;
   const selectedIds = new Set([
     ...(audit.frameworkIds || []),
@@ -1026,6 +1033,7 @@ function packetHandlingMarkdown(packet) {
     "",
     "Transfer this directory through the auditor's approved encrypted channel. Do not email an unencrypted packet. Give access only to the engagement team and retain or remove exported copies under the organization's evidence-retention rules.",
     "",
+    ...((packet.approvalChangeAssessments || []).length ? ["Decision-scoped owner change assessments are listed separately in `manifest.json` under `approvalChangeAssessments`. They retain each original independent approval, its actual date and rule decision, and the subsequent owner assessment and checked constraints. They do not represent a new independent approval.", ""] : []),
     ...((packet.operatingBaselines || []).length ? ["Current source records can include pending proposals. `manifest.json` identifies the exact committed editions still operating at period end in `operatingBaselines`; their JSON and Markdown are in `operating-baselines/`. Use those editions with the full history when assessing operation.", ""] : []),
     "After transfer, enter the packet directory and run `shasum -a 256 -c SHA256SUMS` or `sha256sum -c SHA256SUMS`. filegrc does not sign or encrypt the packet because those operations require organization-controlled keys and transfer-system choices.",
     ""

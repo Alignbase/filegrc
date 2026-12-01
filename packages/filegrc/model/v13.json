@@ -10199,6 +10199,138 @@
         "supersedesId",
         "statusTransition"
       ]
+    },
+    "approval-change-assessment": {
+      "title": "Approval change assessment",
+      "pluralTitle": "Approval change assessments",
+      "group": "governance",
+      "collection": "approval-change-assessments",
+      "description": "A dated owner assessment that exact changes remain within an existing independent decision. Automated decision-specific constraints preserve the original approval; unsupported changes require independent review.",
+      "guidance": {
+        "policyBasis": "Existing resource ownership or scoped Policy Owner authority governs operating choices. This assessment does not delegate authority, approve changed content, rewrite an independent review, or waive duties.",
+        "cadence": "Use assess-approval-change to scaffold, preview conformance and save after committing the source changes. Adopt FileGRC 0.24.0 and upgrade all readers first. Preserve finalized assessments and record dated successors for corrections.",
+        "reviewPoints": [
+          "Review the original independent decision and exact changed source chain.",
+          "Confirm owner authority, actual dates, unchanged duty, scope, cadence, proof and preserved work.",
+          "Changes outside supported constraints retain their independent review requirement."
+        ]
+      },
+      "required": [
+        "status",
+        "assessmentKind",
+        "approvalId",
+        "approvalRevision",
+        "programId",
+        "resourceIds",
+        "decisionRevisions",
+        "sourceCommit",
+        "reviewedByIds",
+        "reviewedOn",
+        "effectiveOn",
+        "rationale"
+      ],
+      "fields": {
+        "status": {
+          "type": "enum",
+          "values": [
+            "planned",
+            "active",
+            "retired"
+          ],
+          "filter": true
+        },
+        "assessmentKind": {
+          "type": "enum",
+          "values": [
+            "schedule-timing"
+          ],
+          "filter": true
+        },
+        "approvalId": {
+          "type": "id",
+          "relation": [
+            "collection-review"
+          ]
+        },
+        "approvalRevision": {
+          "type": "string"
+        },
+        "programId": {
+          "type": "id",
+          "relation": [
+            "program"
+          ]
+        },
+        "resourceIds": {
+          "type": "array",
+          "items": "id",
+          "relation": [
+            "obligation"
+          ]
+        },
+        "decisionRevisions": {
+          "type": "object",
+          "objectType": "string-map"
+        },
+        "sourceCommit": {
+          "type": "string"
+        },
+        "reviewedByIds": {
+          "type": "array",
+          "items": "id",
+          "relation": [
+            "person"
+          ]
+        },
+        "reviewedOn": {
+          "type": "date"
+        },
+        "effectiveOn": {
+          "type": "date"
+        },
+        "rationale": {
+          "type": "string"
+        },
+        "supersedesId": {
+          "type": "id",
+          "relation": [
+            "approval-change-assessment"
+          ]
+        },
+        "statusTransition": {
+          "type": "object",
+          "objectType": "status-transition",
+          "requiredWhen": {
+            "status": "retired"
+          },
+          "allowedWhen": {
+            "status": "retired"
+          }
+        }
+      },
+      "listFields": [
+        "title",
+        "status",
+        "assessmentKind",
+        "approvalId",
+        "reviewedOn"
+      ],
+      "formFields": [
+        "status",
+        "assessmentKind",
+        "approvalId",
+        "approvalRevision",
+        "programId",
+        "resourceIds",
+        "decisionRevisions",
+        "sourceCommit",
+        "reviewedByIds",
+        "reviewedOn",
+        "effectiveOn",
+        "rationale",
+        "supersedesId",
+        "statusTransition"
+      ]
     }
   },
   "primitives": {

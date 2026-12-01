@@ -379,6 +379,7 @@ function serializeCollectionReviewAssessment(assessment) {
     ...(assessment.resourceType === "obligation" ? { recordIds: assessment.records.map(({ id }) => id) } : {}),
     review: assessment.review,
     reviewRevision: assessment.reviewRevision,
+    approvalChangeAssessments: assessment.approvalChangeAssessments || [],
     ...(assessment.scheduleReview ? { scheduleReview: assessment.scheduleReview } : {}),
     collectionRevision: assessment.collectionRevision,
     status: assessment.status,

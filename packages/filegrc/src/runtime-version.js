@@ -19,7 +19,8 @@ export function assessRuntimeCompatibility(runtimeVersion, repositoryVersion, op
   const repositoryLine = runtimeCompatibilityLine(repositoryVersion);
   // New optional record shapes require explicit adoption of their release line.
   // Newer readers preserve unchanged workspaces from the supported prior lines.
-  const supportedRepositoryLines = supportedLine === "0.23.x" ? ["0.18.x", "0.19.x", "0.20.x", "0.21.x", "0.22.x", "0.23.x"]
+  const supportedRepositoryLines = supportedLine === "0.24.x" ? ["0.18.x", "0.19.x", "0.20.x", "0.21.x", "0.22.x", "0.23.x", "0.24.x"]
+    : supportedLine === "0.23.x" ? ["0.18.x", "0.19.x", "0.20.x", "0.21.x", "0.22.x", "0.23.x"]
     : supportedLine === "0.22.x" ? ["0.18.x", "0.19.x", "0.20.x", "0.21.x", "0.22.x"]
     : supportedLine === "0.21.x" ? ["0.18.x", "0.19.x", "0.20.x", "0.21.x"]
     : supportedLine === "0.20.x" ? ["0.18.x", "0.19.x", "0.20.x"]
