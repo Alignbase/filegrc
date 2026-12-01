@@ -1,7 +1,9 @@
-import { withAssessmentCache } from "./calculation-cache.js";
-import { registerGovernedLookup, governedContentBaseline, governedContentOperatingOrigin } from "./governed-content-baseline.js";
+import { isDeepStrictEqual } from "node:util";
+import { withAssessmentCache, calculationMemo } from "./calculation-cache.js";
+import { registerGovernedLookup, governedLookupWorkspace, governedContentBaseline, governedContentOperatingOrigin } from "./governed-content-baseline.js";
+import { reviewHistoryContext, reviewHistoricalWorkspace } from "./historical-workspace.js";
 import { recordedCorrectionPopulation, currentSnapshotPopulation, samePopulation } from "./obligation-snapshot.js";
-import { getGitSummary } from "./git.js";
+import { getGitSummary, isDataHistoryAncestor } from "./git.js";
 import { populationCutoffDate, populationIsFinal, wholePeriodCoverage, completionCoversRequiredPeriod, requiredPeriodIsFinal, wholePeriodOccurrenceWindowIssue } from "./obligation-timing.js";
 import { occurrenceSelectorPopulation } from "./obligation-population.js";
 import { occurrenceCompletionContext } from "./obligation-completion-context.js";
@@ -10,7 +12,7 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { attestationBindingIssue } from "./attestation-integrity.js";
 import { preparationEvidenceIssues } from "./preparation-evidence.js";
-import { assertHistoricalRecordValid, historicalOccurrenceScheduleBindingMatches } from "./validate.js";
+import { assertHistoricalRecordValid, historicalOccurrenceScheduleBindingMatches, historicalOccurrenceScheduleBasis } from "./validate.js";
 import { markdownEntries, resourceDataPath } from "./resource-markdown.js";
 import { resourceIndex } from "./resource-index.js";
 import { scaffoldResourceMutation } from "./agent.js";
@@ -67,6 +69,7 @@ const COMPLETION_TIMESTAMP_FIELDS = [
   "deprovisionedOn"
 ];
 const MAX_PLANNED_ITEMS = 10_000;
+const CONTINUITY_RULE_PLAN = Symbol("continuity-rule-plan");
 const SCAFFOLDED_COMPLETION_TYPES = new Set([
   "access-review", "attestation", "backup-test", "control-activity", "control-test",
   "evidence", "exercise", "meeting", "penetration-test", "policy-review",
@@ -123,6 +126,7 @@ function planObligationsUncached(resources, options) {
     record.type === "obligation"
     && ["active", "proposed"].includes(record.status)
     && obligationBelongsToProgram(record, obligationProgram, byId, model)
+    && (!options[CONTINUITY_RULE_PLAN] || record.id === options[CONTINUITY_RULE_PLAN].obligationId)
   ));
   const programStatusByObligationId = new Map(obligations.map((obligation) => [
     obligation.id, obligationProgramStatus(obligation, byId, asOf, model, now)
@@ -132,6 +136,7 @@ function planObligationsUncached(resources, options) {
   }
   const calendarItems = [];
   const cycleStartsByOccurrenceId = new Map();
+  const cycleContinuityByOccurrenceId = new Map();
   const plannedOccurrenceKeys = new Set();
   const triggerGroups = new Map();
   let scannedCalendarOccurrences = 0;
@@ -144,7 +149,9 @@ function planObligationsUncached(resources, options) {
 
   for (const obligation of obligations) {
     const selectedRule = byId.get(obligation.activeRuleId);
-    const planningRule = obligation.scheduleMode === "rule"
+    const planningRule = options[CONTINUITY_RULE_PLAN]
+      ? byId.get(options[CONTINUITY_RULE_PLAN].ruleId)
+      : obligation.scheduleMode === "rule"
       ? obligationRule(obligation, byId, { now, includeProposed: true })
         || (selectedRule?.status === "active" && selectedRule.effectiveAt
           && new Date(selectedRule.effectiveAt) > new Date(now) ? selectedRule : null)
@@ -193,7 +200,7 @@ function planObligationsUncached(resources, options) {
     }
 
     const configuredAnchor = schedule.recurrence?.anchorDate || schedule.startsOn;
-    const { recurrence, activationDate } = obligationScheduleRecurrence(
+    const { recurrence, activationDate, continuityPreserved } = obligationScheduleRecurrence(
       obligation, rule, byId, model, workspace?.timezone || "UTC", new Set(), asOf
     );
     if (!validCalendarRecurrence(recurrence)) continue;
@@ -211,21 +218,24 @@ function planObligationsUncached(resources, options) {
       if (!window || window.dueWindowStart > through) break;
       const cycleWindowStart = window.dueWindowStart;
       rule = planningRule;
-      if (rule?.cutoverDecision === "correct-open-window") {
+      if (["correct-open-window", "keep-open-window"].includes(rule?.cutoverDecision)) {
+        const continuingRuleIds = new Set(calendarContinuityRules(obligation, rule, byId, workspace?.timezone || "UTC").map(({ id }) => id));
         const retained = records.find(record => record.type === "obligation-occurrence"
           && record.status !== "superseded" && record.obligationId === obligation.id
+          && continuingRuleIds.has(record.ruleId)
           && record.programId === (program?.id || workspace?.id || "workspace")
           && record.coverage?.kind === "range" && record.coverage.endsOn === window.dueWindowEnd
           && record.coverage.startsOn >= window.dueWindowStart && record.coverage.startsOn <= window.dueWindowEnd);
         const retainedRule = retained && byId.get(retained.ruleId);
         if (retainedRule?.type === "obligation-rule" && retainedRule.obligationId === obligation.id) rule = retainedRule;
         const seen = new Set();
-        while (rule?.cutoverDecision === "correct-open-window" && !seen.has(rule.id)) {
+        while (["correct-open-window", "keep-open-window"].includes(rule?.cutoverDecision) && !seen.has(rule.id)) {
           seen.add(rule.id);
           const authorizedOn = currentCalendarDate(rule.timezone || workspace?.timezone || "UTC", new Date(rule.effectiveAt));
           if (retained?.ruleId === rule.id || !retained && window.dueWindowStart >= authorizedOn) break;
           const previous = byId.get(rule.supersedesId);
           if (previous?.type !== "obligation-rule" || previous.obligationId !== obligation.id) break;
+          if (rule.cutoverDecision === "keep-open-window" && !sameCalendarClock(rule, previous, workspace?.timezone || "UTC")) break;
           rule = previous;
         }
       }
@@ -249,6 +259,7 @@ function planObligationsUncached(resources, options) {
           && record.coverage.endsOn === window.dueWindowEnd);
         if (frozen) {
           cycleStartsByOccurrenceId.set(frozen.id, cycleWindowStart);
+          if (continuityPreserved || rule.id !== planningRule.id) cycleContinuityByOccurrenceId.set(frozen.id, calendarContinuityNotice(frozen));
           continue;
         }
       }
@@ -319,6 +330,7 @@ function planObligationsUncached(resources, options) {
         key: `${obligation.id}:${window.dueWindowStart}`,
         kind: "calendar",
         activationOn: activationDate || null,
+        ...(continuityPreserved || rule?.id !== planningRule?.id ? { continuityNotice: calendarContinuityNotice(reconciliation) } : {}),
         cycleWindowStart,
         configuredAnchor: configuredAnchor || null,
         initialCycleNotice: activationDate && window.dueWindowStart > activationDate
@@ -413,6 +425,7 @@ function planObligationsUncached(resources, options) {
       key: `${obligation.id}:${dueWindowStart}`,
       kind: "calendar",
       cycleWindowStart: cycleStartsByOccurrenceId.get(occurrence.id) || dueWindowStart,
+      ...(cycleContinuityByOccurrenceId.has(occurrence.id) ? { continuityNotice: cycleContinuityByOccurrenceId.get(occurrence.id) } : {}),
       obligationId: obligation.id,
       ruleId: rule.id,
       ruleStatus: rule.status,
@@ -450,6 +463,53 @@ function planObligationsUncached(resources, options) {
       ...window,
       ...relativeTiming(window, asOf)
     });
+  }
+
+  // Keeping an old window is distinct from inheriting its recurrence clock.
+  // A changed cadence may start new work, but cannot erase an unrecorded,
+  // unfinished window that management explicitly chose to keep.
+  if (!options[CONTINUITY_RULE_PLAN]) for (const obligation of obligations) {
+    let successor = obligationRule(obligation, byId, { now });
+    const seen = new Set();
+    while (["keep-open-window", "correct-open-window"].includes(successor?.cutoverDecision) && !seen.has(successor.id)) {
+      seen.add(successor.id);
+      const prior = byId.get(successor.supersedesId);
+      if (prior?.type !== "obligation-rule" || prior.obligationId !== obligation.id) break;
+      // A valid snapshot correction preserves its predecessor's clock. Walk
+      // through it to retain earlier keep-open decisions, never rebase it.
+      if (successor.cutoverDecision === "correct-open-window"
+        && !sameCalendarClock(prior, successor, workspace?.timezone || "UTC")) break;
+      if (successor.cutoverDecision === "keep-open-window"
+        && prior.recurrence?.mode === "calendar" && successor.recurrence?.mode === "calendar"
+        && !sameCalendarClock(prior, successor, workspace?.timezone || "UTC")) {
+        const cutoff = currentCalendarDate(successor.timezone || workspace?.timezone || "UTC", new Date(successor.effectiveAt));
+        const priorThrough = [through, addCalendarDays(cutoff, -1)].sort()[0];
+        // A requested period may start after cutover while the inherited
+        // window still overlaps it. Seek from the last pre-cutover date,
+        // then retain only windows overlapping the requested period.
+        const priorSchedule = obligationScheduleRecurrence(obligation, prior, byId, model, workspace?.timezone || "UTC", new Set(), asOf);
+        const priorFrom = requestedFrom
+          ? [requestedFrom, priorThrough].sort()[0]
+          : [priorSchedule.recurrence?.anchorDate, priorSchedule.activationDate].filter(Boolean).sort().at(-1)
+            || currentCalendarDate(prior.timezone || workspace?.timezone || "UTC", new Date(prior.effectiveAt));
+        if (priorFrom <= priorThrough) {
+          const inheritedRuleIds = new Set(calendarContinuityRules(obligation, prior, byId, workspace?.timezone || "UTC").map(({ id }) => id));
+          const inherited = planObligationsUncached(resources, { ...options, asOf, now, from: priorFrom, through: priorThrough,
+            [CONTINUITY_RULE_PLAN]: { obligationId: obligation.id, ruleId: prior.id } }).calendarItems;
+          for (const item of inherited) {
+            if (!inheritedRuleIds.has(item.ruleId) || item.dueWindowStart >= cutoff
+              || requestedFrom && item.overdueOn <= requestedFrom
+              || calendarItems.some((candidate) => candidate.obligationId === item.obligationId
+                && candidate.ruleId === item.ruleId && candidate.dueWindowStart === item.dueWindowStart)) continue;
+            if (calendarItems.length >= MAX_PLANNED_ITEMS) {
+              throw new Error(`The obligation query must be narrowed; it exceeds ${MAX_PLANNED_ITEMS.toLocaleString("en-US")} planned items.`);
+            }
+            calendarItems.push({ ...item, continuityNotice: calendarContinuityNotice(byId.get(item.occurrenceId)) });
+          }
+        }
+      }
+      successor = prior;
+    }
   }
 
   const events = records.filter((record) => record.type === "obligation-event");
@@ -2272,9 +2332,106 @@ function occurrenceStatus(window, asOf, complete) {
   return "upcoming";
 }
 
-// Planning and persisted occurrence validation must use the same activation
-// anchor, including the latest governing content cutover in operating models.
-export function obligationScheduleRecurrence(obligation, rule, byId, model, timezone = "UTC", seen = new Set(), asOf = currentCalendarDate(timezone)) {
+function calendarContinuityNotice(occurrence) {
+  return occurrence?.status === "reconciled"
+    ? "This recorded cycle retains its original rule, window and recorded population. Later content and scope changes keep their separate readiness and change-driven work."
+    : "This existing cycle keeps its original rule and deadline. Current readiness and any material scope changes still need their own assessment and proof.";
+}
+
+function sameCalendarClock(left, right, timezone) {
+  const clock = (rule) => {
+    const recurrence = { ...rule.recurrence, anchorMode: rule.recurrence?.anchorMode ?? "fixed" };
+    if (recurrence.anchorMode === "activation") delete recurrence.anchorDate;
+    // Omitted fixed mode and a zero start offset are defined calendar defaults.
+    const window = rule.window ? { ...rule.window, startsAfter: rule.window.startsAfter ?? 0 } : null;
+    return { recurrence, window, timezone: rule.timezone || timezone };
+  };
+  return isDeepStrictEqual(clock(left), clock(right));
+}
+
+function calendarContinuityRules(obligation, rule, byId, timezone) {
+  const rules = [], seen = new Set();
+  for (let current = rule; current?.type === "obligation-rule" && current.obligationId === obligation.id && !seen.has(current.id);) {
+    rules.push(current); seen.add(current.id);
+    if (!["keep-open-window", "correct-open-window"].includes(current.cutoverDecision)) break;
+    const prior = byId.get(current.supersedesId);
+    if (prior?.type !== "obligation-rule" || !sameCalendarClock(current, prior, timezone)) break;
+    current = prior;
+  }
+  return rules;
+}
+
+// A later readiness dependency does not restart an already operating business
+// calendar. Recover its actual initial context, never a raw date or Git time.
+function historicalScheduleOrigin(obligation, rule, byId, model, timezone, asOf) {
+  const loaded = governedLookupWorkspace(byId);
+  if (rule.recurrence?.mode !== "calendar" || !loaded?.root || !modelSupports(model, "operating-preparation")) return null;
+  return calculationMemo(loaded.resources, "obligation-calendar-origin", [obligation, rule, model, timezone, asOf, loaded.historicalCommit || null], () => {
+    const context = reviewHistoryContext(loaded.root, loaded), index = context.index;
+    if (!index?.available) return null;
+    const rules = calendarContinuityRules(obligation, rule, byId, timezone);
+    const ids = new Set(rules.map(({ id }) => id)), base = rules.at(-1);
+    const fromSnapshot = (snapshot, historicalRule) => {
+      const historicalObligation = snapshot?.resources.find(({ id }) => id === obligation.id);
+      if (!historicalObligation || historicalObligation.activityType !== obligation.activityType
+        || !historicalRule || !ids.has(historicalRule.id) || !sameCalendarClock(base, historicalRule, timezone)) return null;
+      const historicalById = registerGovernedLookup(new Map(snapshot.resources.map((record) => [record.id, record])), snapshot);
+      const result = obligationScheduleRecurrence(historicalObligation, historicalRule, historicalById, model, timezone, new Set(), asOf, { historicalOrigin: false });
+      if (!result.activationDate || result.activationDate > asOf) return null;
+      return { ...result, sourceCommit: snapshot.historicalCommit };
+    };
+    const commits = loaded.historicalCommit ? index.commits.filter((commit) => isDataHistoryAncestor(loaded, commit, loaded.historicalCommit)) : index.commits;
+    const positions = new Map(commits.map((commit, position) => [commit, position]));
+    const recorded = [...byId.values()].filter((record) => record.type === "obligation-occurrence"
+      && record.obligationId === obligation.id && ids.has(record.ruleId))
+      .map((record) => ({ record, first: index.historiesById.get(record.id)?.at(-1) }))
+      .filter(({ first }) => first && positions.has(first.commit) && first.commit !== loaded.historicalCommit)
+      .sort((left, right) => positions.get(left.first.commit) - positions.get(right.first.commit)
+        || String(left.record.coverage?.startsOn).localeCompare(String(right.record.coverage?.startsOn))
+        || left.record.id.localeCompare(right.record.id));
+    let recordedOrigin = null;
+    for (const { record } of recorded) {
+      const basis = historicalOccurrenceScheduleBasis({ root: loaded.root, resources: loaded.resources, model }, record);
+      if (basis && (!recordedOrigin || basis.activationDate < recordedOrigin.activationDate)) recordedOrigin = basis;
+    }
+    // Unrecorded overdue work has an origin too. Only a committed operating
+    // rule and its actual then-applicable governed content can establish it.
+    const firstActive = [...(index.historiesById.get(base.id) || [])].reverse().find(({ commit }) => {
+      const prior = index.recordsByCommit.get(commit)?.get(base.id)?.record;
+      return prior?.status === "active" && sameCalendarClock(base, prior, timezone);
+    });
+    if (!firstActive) return recordedOrigin;
+    const start = commits.indexOf(firstActive.commit);
+    if (start < 0) return recordedOrigin;
+    for (const commit of commits.slice(start)) {
+      const snapshot = reviewHistoricalWorkspace(context, commit);
+      const historicalRule = snapshot?.resources.find(({ id }) => id === base.id);
+      if (historicalRule?.status !== "active") continue;
+      const result = fromSnapshot(snapshot, historicalRule);
+      if (!result) continue;
+      const historicalObligation = snapshot.resources.find(({ id }) => id === obligation.id);
+      const historicalById = registerGovernedLookup(new Map(snapshot.resources.map((record) => [record.id, record])), snapshot);
+      const controls = (historicalObligation.controlIds || []).map((id) => historicalById.get(id));
+      if (controls.some((control) => control?.type !== "control" || control.status !== "implemented" || !parseCalendarDate(control.effectiveOn))) continue;
+      const operatingOn = [result.activationDate, ...controls.map(({ effectiveOn }) => effectiveOn)].sort().at(-1);
+      if (operatingOn > asOf) continue;
+      if (obligationProgramStatus(historicalObligation, historicalById, operatingOn, model,
+        timestampFromLocalDateTime(`${operatingOn}T23:59:59`, timezone)) === "accepted") {
+        // A later frozen cutover window remains valid history, but cannot
+        // erase an earlier independently proved, still-unfinished cycle.
+        if (recordedOrigin && recordedOrigin.activationDate <= operatingOn) return recordedOrigin;
+        return {
+          ...result, activationDate: operatingOn,
+          recurrence: historicalRule.recurrence?.anchorMode === "activation" ? { ...result.recurrence, anchorDate: operatingOn } : result.recurrence
+        };
+      }
+    }
+    return recordedOrigin;
+  });
+}
+
+// Current readiness gates and an existing calendar's origin are separate.
+export function obligationScheduleRecurrence(obligation, rule, byId, model, timezone = "UTC", seen = new Set(), asOf = currentCalendarDate(timezone), options = {}) {
   if (rule && seen.has(rule.id)) return { recurrence: null, activationDate: null };
   if (rule) seen.add(rule.id);
   // A reviewed snapshot correction changes the population criterion, while
@@ -2282,7 +2439,7 @@ export function obligationScheduleRecurrence(obligation, rule, byId, model, time
   if (rule?.cutoverDecision === "correct-open-window" && rule.supersedesId) {
     const prior = byId.get(rule.supersedesId);
     if (prior?.type === "obligation-rule" && prior.obligationId === obligation.id) {
-      return obligationScheduleRecurrence(obligation, prior, byId, model, timezone, seen, asOf);
+      return obligationScheduleRecurrence(obligation, prior, byId, model, timezone, seen, asOf, options);
     }
   }
   const schedule = rule || obligation;
@@ -2291,7 +2448,7 @@ export function obligationScheduleRecurrence(obligation, rule, byId, model, time
     ? obligationActivationDate(obligation, byId, rule || model, timezone, asOf)
     : [obligationActivationDate(obligation, byId, rule || model, timezone, asOf),
       obligationActivationDate(obligation, byId, model, timezone, asOf, { rule })].filter(Boolean).sort().at(-1);
-  return {
+  const result = {
     activationDate,
     recurrence: {
       ...(rule ? obligationRuleRecurrence(rule, timezone) : schedule.recurrence || {}),
@@ -2304,6 +2461,13 @@ export function obligationScheduleRecurrence(obligation, rule, byId, model, time
             : configuredAnchor || activationDate
     }
   };
+  const ruleStart = rule?.effectiveAt && currentCalendarDate(rule.timezone || timezone, new Date(rule.effectiveAt));
+  const continuing = rule && calendarContinuityRules(obligation, rule, byId, timezone).length > 1;
+  if (options.historicalOrigin !== false && rule && (continuing || activationDate > ruleStart)) {
+    const origin = historicalScheduleOrigin(obligation, rule, byId, model, timezone, asOf);
+    if (origin) return { ...origin, continuityPreserved: origin.activationDate !== activationDate || !isDeepStrictEqual(origin.recurrence, result.recurrence) };
+  }
+  return result;
 }
 
 export function obligationActivationDate(obligation, byId, ruleOrModel, timezone = "UTC", asOf = currentCalendarDate(timezone), options = {}) {

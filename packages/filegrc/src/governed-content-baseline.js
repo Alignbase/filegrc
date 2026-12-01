@@ -20,6 +20,10 @@ export function registerGovernedLookup(byId, loaded) {
   return byId;
 }
 
+export function governedLookupWorkspace(byId) {
+  return lookupSources.get(byId) || null;
+}
+
 export function governedContentSource(loaded, record) {
   const historical = recordSources.get(record);
   if (historical) return historical;

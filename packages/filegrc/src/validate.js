@@ -881,13 +881,13 @@ function validateObligationOccurrence(record, model, resources, entries, root, w
   }
 }
 
-function validateOccurrenceScheduleBinding(record, obligation, rule, resources, model, root, path, diagnostics, allowHistorical = true, sourceContext = null) {
+function validateOccurrenceScheduleBinding(record, obligation, rule, resources, model, root, path, diagnostics, allowHistorical = true, sourceContext = null, options = {}) {
   if (obligation?.type !== "obligation" || rule?.type !== "obligation-rule") return;
   const start = record.coverage?.kind === "range" ? record.coverage.startsOn : null;
   const byId = registerGovernedLookup(new Map(resources.map((candidate) => [candidate.id, candidate])), sourceContext
     || { root, resources, model, workspace: resources.find(({ type }) => type === "workspace") });
   const timezone = resources.find(({ type }) => type === "workspace")?.timezone || "UTC";
-  const { recurrence, activationDate: cutover } = obligationScheduleRecurrence(obligation, rule, byId, model, timezone);
+  const { recurrence, activationDate: cutover } = obligationScheduleRecurrence(obligation, rule, byId, model, timezone, new Set(), currentCalendarDate(timezone), options);
   if (!start || !validCalendarRecurrence(recurrence)) return;
   const index = Math.max(0, calendarOccurrenceIndex(recurrence, addCalendarDays(start, -(rule.window?.startsAfter || 0))));
   const window = calendarWindow(recurrence, rule.window, index);
@@ -911,7 +911,7 @@ function validateOccurrenceScheduleBinding(record, obligation, rule, resources, 
     const issues = [];
     const correctionContext = { root, resources: correction.resources, model,
       workspace: correction.resources.find(({ type }) => type === "workspace"), historicalCommit: record.populationSourceRevision };
-    validateOccurrenceScheduleBinding(prior, priorObligation, priorRule, correction.resources, model, root, path, issues, true, correctionContext);
+    validateOccurrenceScheduleBinding(prior, priorObligation, priorRule, correction.resources, model, root, path, issues, true, correctionContext, options);
     if (issues.length) diagnostics.push(...issues);
     if (!parseCalendarDate(record.membershipCutoffAt) || record.membershipCutoffAt < start
       || record.membershipCutoffAt > record.coverage.endsOn || record.membershipCutoffAt > currentCalendarDate(timezone)) {
@@ -957,28 +957,38 @@ function validateOccurrenceScheduleBinding(record, obligation, rule, resources, 
 // binding was valid in that commit's governing context. Reuse this proof for
 // both validation and planner deduplication when current content dates change.
 export function historicalOccurrenceScheduleBindingMatches({ root, resources, model }, record) {
-  if (!root) return false;
-  return calculationMemo(resources, "historical-occurrence-schedule-binding", [root, record], () => {
+  return Boolean(historicalOccurrenceScheduleBasis({ root, resources, model }, record));
+}
+
+export function historicalOccurrenceScheduleBasis({ root, resources, model }, record) {
+  if (!root) return null;
+  return calculationMemo(resources, "historical-occurrence-schedule-basis", [root, record, model], () => {
     const histories = getDataRecordHistoryIndex(root).historiesById;
     const basis = histories.has(record.id) ? record
       : record.supersedesId ? resources.find(({ id }) => id === record.supersedesId) : record;
     const original = basis && histories.get(basis.id)?.at(-1);
-    if (!original) return false;
+    if (!original) return null;
     const historicalContext = reviewHistoricalWorkspace(reviewHistoryContext(root, resources), original.commit);
     const snapshot = historicalContext?.resources || [];
     const historical = snapshot.find(({ id }) => id === basis.id);
     const fields = ["programId", "obligationId", "ruleId", "occurrenceKey", "membershipCutoffAt", "coverage", "requiredCoverage", "ownerIds",
       "populationSourceRevision", "collectionReviewId", "collectionReviewCommit", "collectionReviewRevision", "collectionRevision", "scopeRevision"];
-    if (!historical || fields.some((key) => JSON.stringify(historical[key] ?? null) !== JSON.stringify(record[key] ?? null))) return false;
+    if (!historical || fields.some((key) => JSON.stringify(historical[key] ?? null) !== JSON.stringify(record[key] ?? null))) return null;
     const obligation = snapshot.find(({ id }) => id === record.obligationId);
     const rule = snapshot.find(({ id }) => id === record.ruleId);
     const timezone = snapshot.find(({ type }) => type === "workspace")?.timezone || "UTC";
-    if (obligation?.type !== "obligation" || rule?.type !== "obligation-rule"
-      || !validCalendarRecurrence(obligationScheduleRecurrence(obligation, rule,
-        registerGovernedLookup(new Map(snapshot.map((item) => [item.id, item])), historicalContext), model, timezone).recurrence)) return false;
-    const issues = [];
-    validateOccurrenceScheduleBinding(record, obligation, rule, snapshot, model, root, "", issues, false, historicalContext);
-    return issues.length === 0;
+    if (obligation?.type !== "obligation" || rule?.type !== "obligation-rule") return null;
+    const byId = registerGovernedLookup(new Map(snapshot.map((item) => [item.id, item])), historicalContext);
+    // First honor the exact contract under which older engines saved this
+    // window. A later repair must not rewrite a valid committed occurrence.
+    for (const options of [{ historicalOrigin: false }, { historicalOrigin: true }]) {
+      const schedule = obligationScheduleRecurrence(obligation, rule, byId, model, timezone, new Set(), currentCalendarDate(timezone), options);
+      if (!validCalendarRecurrence(schedule.recurrence)) continue;
+      const issues = [];
+      validateOccurrenceScheduleBinding(record, obligation, rule, snapshot, model, root, "", issues, false, historicalContext, options);
+      if (!issues.length) return { ...schedule, sourceCommit: original.commit };
+    }
+    return null;
   });
 }
 

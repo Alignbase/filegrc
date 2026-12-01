@@ -415,7 +415,7 @@ test("committing an invalid activation window cannot authorize it after a later 
 });
 
 
-test("new activation-based cycles after cutover use the same scaffold and validation basis", async (context) => {
+test("later content cutover retains the operating calendar for new completion writes", async (context) => {
   const f = await fixture(context);
   const loaded = await loadWorkspace(f.root);
   const policy = loaded.entries.find(({ record }) => record.id === f.obligation.policyIds[0]);
@@ -429,7 +429,7 @@ test("new activation-based cycles after cutover use the same scaffold and valida
   await initializeGitWorkspace(f.root);
   await writeJson(policy.path, { ...policy.record, effectiveOn: "2026-07-10" });
   const scaffold = await scaffoldObligationCompletion(f.root, { obligationId: f.obligation.id,
-    windowStart: "2026-07-10", completedOn: "2026-07-12" });
+    windowStart: "2026-06-23", completedOn: "2026-07-12" });
   const current = { ...f.record, id: "control-activity-current-cycle", completedAt: "2026-07-12T15:30:00Z", reviewedOn: "2026-07-12" };
   const result = await completeObligationOccurrence(f.root, { obligationId: f.obligation.id,
     expectedRevision: f.revision, completionContext: scaffold.completionContext, record: current });
