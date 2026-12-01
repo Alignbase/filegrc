@@ -1,3 +1,4 @@
+import { initialWindowReplacement, INITIAL_WINDOW_CUTOVER } from "./obligation-initial-window.js";
 import { readFileSync, lstatSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { join } from "node:path";
@@ -108,7 +109,14 @@ async function laterChange(loaded, original, current, end, asOf) {
   if (original && revision(loaded, current, original.review) === revision(original.workspace, original.record, original.review)) return true;
   if (current.type === "program" && original && loaded.workspace.timezone !== original.workspace.workspace.timezone) return false;
   const timezone = loaded.workspace.timezone || "UTC";
-  const currentStart = beginsOn(current, timezone), originalStart = original && beginsOn(original.record, original.workspace.workspace.timezone);
+  const sourceStart = (context, record) => {
+    if (record.cutoverDecision === INITIAL_WINDOW_CUTOVER) {
+      const replacement = initialWindowReplacement(context, record);
+      return !replacement.issues.length ? replacement.window?.dueWindowStart : null;
+    }
+    return beginsOn(record, context.workspace.timezone);
+  };
+  const currentStart = sourceStart(loaded, current), originalStart = original && sourceStart(original.workspace, original.record);
   if (current.type !== "control" && date(currentStart) && currentStart > end && original && (date(originalStart) && originalStart > end
     || ["planned", "proposed", "draft", "requested", "evaluating"].includes(original.record.status))) return true;
   // Exact owner impact decisions date the complete current state/history. A raw
@@ -135,9 +143,11 @@ async function laterChange(loaded, original, current, end, asOf) {
   if (current.type === "obligation" && changed.length && changed.every((key) => ["ruleIds", "activeRuleId"].includes(key))) {
     const added = appended("ruleIds");
     const active = byId.get(current.activeRuleId);
-    if (added && added.every((id) => ["proposed", "approved"].includes(byId.get(id)?.status)
-      && (!byId.get(id)?.effectiveAt || timestampDate(byId.get(id).effectiveAt, timezone) > end))
-      && (current.activeRuleId === original.record.activeRuleId || timestampDate(active?.effectiveAt, timezone) > end)) return true;
+    const laterRule = (rule) => rule?.type === "obligation-rule" && rule.obligationId === current.id
+      && (["proposed", "approved"].includes(rule.status) && !rule.effectiveAt
+        || ["proposed", "approved", "active", "retired"].includes(rule.status) && sourceStart(loaded, rule) > end);
+    if (added && added.every(id => laterRule(byId.get(id)))
+      && (current.activeRuleId === original.record.activeRuleId || laterRule(active))) return true;
   }
   if (current.type === "access-grant" && ["revoked", "expired"].includes(current.status) && date(current.deprovisionedOn) && current.deprovisionedOn > end
     && changed.every((key) => ["status", "deprovisionedOn", "deprovisionedByIds", "deprovisionReason", "evidenceIds"].includes(key))

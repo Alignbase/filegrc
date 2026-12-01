@@ -1,3 +1,4 @@
+import { initialWindowReplacement, INITIAL_WINDOW_CUTOVER } from "./obligation-initial-window.js";
 import { registerGovernedLookup } from "./governed-content-baseline.js";
 import { reviewHistoricalWorkspace, reviewHistoryContext } from "./historical-workspace.js";
 import { reclassifyTemporalValidation } from "./temporal-diagnostics.js";
@@ -115,7 +116,7 @@ async function validateWorkspaceUnmeasured(input, options) {
       if (cause.code !== "FILEGRC_VERSION_DRIFT") throw cause;
       diagnostics.push(error("snapshot-runtime-adoption-required", "package-lock.json", cause.message));
     }
-    if (version && !["0.21.x", "0.22.x"].includes(runtimeCompatibilityLine(version))) diagnostics.push(error("snapshot-runtime-adoption-required", "package-lock.json", "Review-date snapshots and explicit period duties require adoption of FileGRC 0.21 or 0.22 before saving source records. Upgrade and verify every hosted reader first."));
+    if (version && !["0.21.x", "0.22.x", "0.23.x"].includes(runtimeCompatibilityLine(version))) diagnostics.push(error("snapshot-runtime-adoption-required", "package-lock.json", "Review-date snapshots and explicit period duties require adoption of FileGRC 0.21, 0.22 or 0.23 before saving source records. Upgrade and verify every hosted reader first."));
   }
   let reconciliation = null;
   const { byId } = indexResources(loaded.resources);
@@ -205,7 +206,12 @@ async function validateWorkspaceUnmeasured(input, options) {
       validateCollectionReview(record, loaded, byId, displayPath, diagnostics);
     }
     if (record.type === "obligation") validateObligation(record, loaded.model, byId, displayPath, diagnostics);
-    if (record.type === "obligation-rule") validateObligationRule(record, loaded.model, byId, displayPath, diagnostics);
+    if (record.type === "obligation-rule") {
+      validateObligationRule(record, loaded.model, byId, displayPath, diagnostics);
+      if (record.cutoverDecision === INITIAL_WINDOW_CUTOVER && ["active", "retired"].includes(record.status)) {
+        for (const message of initialWindowReplacement(loaded, record).issues) diagnostics.push(error("invalid-initial-window-replacement", displayPath, message));
+      }
+    }
     if (record.type === "obligation-occurrence") {
       validateObligationOccurrence(record, loaded.model, loaded.resources, loaded.entries, loaded.root, loaded.workspace.timezone, byId, asOf, displayPath, diagnostics, loaded);
     }
@@ -890,10 +896,13 @@ function validateOccurrenceScheduleBinding(record, obligation, rule, resources, 
   const { recurrence, activationDate: cutover } = obligationScheduleRecurrence(obligation, rule, byId, model, timezone, new Set(), currentCalendarDate(timezone), options);
   if (!start || !validCalendarRecurrence(recurrence)) return;
   const index = Math.max(0, calendarOccurrenceIndex(recurrence, addCalendarDays(start, -(rule.window?.startsAfter || 0))));
-  const window = calendarWindow(recurrence, rule.window, index);
+  const bridgeContext = sourceContext || { root, resources, model, workspace: resources.find(({ type }) => type === "workspace") };
+  const replacement = initialWindowReplacement(bridgeContext, rule);
+  const bridge = replacement && !replacement.issues.length && replacement.window?.dueWindowStart === start ? replacement.window : null;
+  const window = bridge || calendarWindow(recurrence, rule.window, index);
   let expectedStart = window?.dueWindowStart || null;
   const expectedEnd = window?.dueWindowEnd || null;
-  if (modelSupports(model, "operating-preparation") && cutover && expectedStart < cutover
+  if (!bridge && modelSupports(model, "operating-preparation") && cutover && expectedStart < cutover
     && start !== expectedStart) {
     // A committed partial window keeps its binding even when a later content
     // cutover falls after its end. New partial windows still require overlap.
@@ -938,7 +947,7 @@ function validateOccurrenceScheduleBinding(record, obligation, rule, resources, 
     || record.membershipCutoffAt !== expectedCutoff
     || record.occurrenceKey !== expectedKey
     || record.programId !== program?.id
-    || governingRule?.id !== rule.id
+    || !bridge && governingRule?.id !== rule.id
     || JSON.stringify([...(record.ownerIds || [])].sort()) !== JSON.stringify([...(obligation.ownerIds || [])].sort())
   ) {
     if (allowHistorical && (modelSupports(model, "operating-preparation") || rule.recurrence?.anchorMode === "activation"

@@ -48,7 +48,7 @@ import { generateModelDocumentation } from "./model-docs.js";
 import { migrateModel, planModelMigration } from "./model-migration.js";
 import { normalizeResourceMutation } from "./mutation.js";
 import {
-  activateObligationRule,
+  activateObligationRule, planObligationRuleActivation,
   completeObligationAction,
   completeObligationEvent,
   completeObligationOccurrence,
@@ -1104,6 +1104,10 @@ export async function runCli(argv = process.argv.slice(2)) {
     if (!file) throw new Error("A scaffolded Obligation Rule activation payload file is required.");
     const source = await readSetupPayload(file);
     const payload = source.payload || source;
+    if (flags.preview) {
+      const plan = await planObligationRuleActivation(root, { ...payload, ruleId });
+      console.log(JSON.stringify(plan, null, 2)); return plan;
+    }
     const result = await withWorkflowDelta(root, () => activateObligationRule(root, { ...payload, ruleId }));
     if (flags.json) console.log(JSON.stringify(result, null, 2));
     else console.log(`Activated obligation-rule/${ruleId}`);

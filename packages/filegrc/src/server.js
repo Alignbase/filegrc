@@ -58,7 +58,7 @@ import {
   scaffoldReportingRouteSet
 } from "./reporting-route-sets.js";
 import {
-  activateObligationRule,
+  activateObligationRule, planObligationRuleActivation,
   completeObligationAction,
   completeObligationEvent,
   completeObligationOccurrence,
@@ -560,6 +560,11 @@ export function createFilegrcServer(input = process.cwd(), options = {}) {
         const payload = await readJson(request);
         if (!safeSegment(payload.ruleId)) return json(response, 400, { error: "A safe Obligation Rule ID is required." });
         return json(response, 200, await scaffoldObligationRuleActivation(input, payload));
+      }
+      if (request.method === "POST" && url.pathname === "/api/obligation-rule-activations/preview") {
+        const payload = await readJson(request);
+        if (!safeSegment(payload.ruleId)) return json(response, 400, { error: "A safe Obligation Rule ID is required." });
+        return json(response, 200, await planObligationRuleActivation(input, payload));
       }
       if (request.method === "POST" && url.pathname === "/api/obligation-rule-activations") {
         const payload = await readJson(request);
@@ -1579,6 +1584,8 @@ function urlHost(host) {
 }
 
 function statusFor(error) {
+  if (error?.code === "FILEGRC_OBLIGATION_RULE_ACTIVATION") return 400;
+  if (error?.code === "FILEGRC_OBLIGATION_RULE_STALE") return 409;
   if (error?.code === "FILEGRC_FINALIZED_PROOF") return 400;
   if (error?.code === "FILEGRC_RETENTION_APPLICATION") return 400;
   if (error?.code === "FILEGRC_CONTROL_COVERAGE") return 400;

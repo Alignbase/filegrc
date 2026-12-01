@@ -8,26 +8,37 @@ import { contentRevision } from "../../src/files.js";
 import { completeObligationOccurrence } from "../../src/obligations.js";
 import { initializeExistingModel12Workspace, commitWorkspaceFiles, writeJson } from "../helpers.js";
 
-export async function makeScheduleContinuityWorkspace(root, { complete = true, activationAnchor = true, activityType = "endpoint-verification", selector = null } = {}) {
+export async function makeScheduleContinuityWorkspace(root, { complete = true, activationAnchor = true, activityType = "endpoint-verification", selector = null, ruleOverride = null, obligationOverride = null, activateAfterLegacy = false } = {}) {
   await makeComprehensiveWorkspace(root, "13");
   let loaded = await loadWorkspace(root);
   const oe = loaded.entries.find(({ record }) => record.type === "obligation");
   const re = loaded.entries.find(({ record }) => record.type === "obligation-rule");
   const pe = loaded.entries.find(({ record }) => record.type === "policy");
   const de = loaded.entries.find(({ record }) => record.type === "document");
-  const obligation = { ...oe.record, activityType, scopeResourceIds: ["system-example"] };
+  const obligation = { ...oe.record, activityType, scopeResourceIds: ["system-example"], ...obligationOverride };
   const rule = { ...re.record, recurrence: { mode: "calendar", unit: "year", interval: 1, anchorDate: activationAnchor ? "2026-07-01" : "2026-06-01", ...(activationAnchor ? { anchorMode: "activation" } : {}) },
     window: { precision: "date", startsAfter: 0, dueAfter: 30 }, effectiveAt: "2026-07-01T00:00:00-05:00" };
   if (selector) Object.assign(rule, { selector });
   else delete rule.selector;
   if (!activationAnchor) delete rule.window;
+  if (ruleOverride) Object.assign(rule, ruleOverride);
   await writeJson(oe.path, obligation); await writeJson(re.path, rule);
   await writeJson(pe.path, { ...pe.record, effectiveOn: "2026-07-05" });
   await writeJson(de.path, { ...de.record, effectiveOn: "2026-07-05", activatedOn: "2026-07-05" });
   for (const entry of loaded.entries.filter(({ record }) => record.type === "obligation-occurrence")) await rm(entry.path);
   const evidence = loaded.entries.find(({ record }) => record.type === "evidence");
   await writeJson(evidence.path, { ...evidence.record, collectedOn: "2026-07-12", verifiedOn: "2026-07-12" });
+  if (activateAfterLegacy) {
+    const proposal = { ...rule, status: "proposed" };
+    for (const field of ["approvedByIds", "approvedOn", "effectiveAt", "preparationPurpose", "completionCoverage"]) delete proposal[field];
+    await writeJson(re.path, proposal);
+    await writeJson(oe.path, { ...obligation, status: "proposed" });
+  }
   await initializeExistingModel12Workspace(root);
+  if (activateAfterLegacy) {
+    await writeJson(re.path, rule); await writeJson(oe.path, obligation);
+    await commitWorkspaceFiles(root, "Record the actual operating rule after current-model adoption");
+  }
   const completion = { ...loaded.resources.find(({ type }) => type === "control-activity"), id: "control-activity-initial-service-review", status: "complete", obligationId: obligation.id,
     scopeResourceIds: ["system-example"], performerIds: ["person-example"], reviewerIds: ["person-example"], completedAt: "2026-07-12T15:30:00Z", reviewedOn: "2026-07-12",
     method: "Inspect the actual retained service settings and reconcile the scoped source inventory.", result: "passed" };

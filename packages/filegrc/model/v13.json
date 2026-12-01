@@ -9113,7 +9113,8 @@
             "new-windows-only",
             "supersede-open-window",
             "keep-open-window",
-            "correct-open-window"
+            "correct-open-window",
+            "replace-initial-window"
           ]
         },
         "supersedesId": {

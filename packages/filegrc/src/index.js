@@ -79,7 +79,7 @@ export {
   completeObligationEvent,
   completeObligationOccurrence,
   createObligationEvent,
-  activateObligationRule,
+  activateObligationRule, planObligationRuleActivation,
   planObligations,
   saveObligationOccurrence,
   scaffoldObligationCompletion,
