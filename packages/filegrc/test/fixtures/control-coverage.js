@@ -11,7 +11,7 @@ import { scaffoldControlCoverageReview } from "../../src/control-coverage.js";
 
 export async function makeControlCoverageWorkspace(root, { rowCount = 35, originalControlPattern = null } = {}) {
   const f = await makeProspectiveRetentionWorkspace(root, { rowCount, addedDuty: true, originalControlPattern });
-  await adoptWorkflowRuntime(root, "0.22.0");
+  await adoptWorkflowRuntime(root, "0.22.1");
   let loaded = await loadWorkspace(root);
   const update = loaded.resources.filter(({ type }) => type === "retention-schedule-item").map((row) => ({ ...row,
     reviewedSourceRevisions: Object.fromEntries(resourceReviewRevisionsSync(loaded, retentionReviewResourceIds(row, loaded), "legacy", false, null,

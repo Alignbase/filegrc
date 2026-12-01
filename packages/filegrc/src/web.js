@@ -5586,7 +5586,7 @@ function openEditor(type, entry = null, options = {}) {
         if (!previewResponse.ok) throw new Error(await responseMessage(previewResponse));
         const preview = await previewResponse.json();
         const confirmed = await confirmAction({ kicker: "Closed historical interval", title: "Review exact coverage and proof", confirmLabel: "Record owner review",
-          message: preview.record.coverage.startsOn + " through " + preview.record.coverage.endsOn + ". " + humanize(preview.record.conclusion) + ". "
+          message: preview.record.coverage.startsOn + " through " + preview.record.coverage.endsOn + " (" + preview.timezone + "). " + humanize(preview.record.conclusion) + ". "
             + "Control: " + referenceTitle(preview.record.controlId) + ". Scope: " + preview.record.scopeResourceIds.map(referenceTitle).join(", ") + ". "
             + (preview.record.requiredFrom ? "Actual duty applicability: " + preview.record.requiredFrom + ". " : "")
             + "Reviewed " + preview.record.reviewedOn + " by " + preview.record.reviewedByIds.map(referenceTitle).join(", ") + ". "

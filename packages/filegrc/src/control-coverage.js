@@ -11,7 +11,7 @@ import { getGitSummary, isDataHistoryAncestor, getFileObjectIdAtRevision, getWor
 import { personWasActiveOn } from "./soc2.js";
 import { periodImpactReviewersAuthorized, periodImpactReviewCurrent } from "./period-impact.js";
 import { preparationEvidenceIssues } from "./preparation-evidence.js";
-import { currentCalendarDate } from "./time.js";
+import { currentCalendarDate, isRfc3339Timestamp } from "./time.js";
 import { parseCalendarDate } from "./recurrence.js";
 import { workflowSourceRuntimeAdopted } from "./workflow-source-runtime.js";
 import { createResource } from "./files.js";
@@ -20,7 +20,7 @@ import { calculationMemo, withAssessmentCache } from "./calculation-cache.js";
 import { reviewedMarkdownDecisionSection } from "./retention.js";
 import { governedContentBaseline, registerGovernedLookup, governedApprovalContentMatches } from "./governed-content-baseline.js";
 
-export const CONTROL_COVERAGE_MINIMUM_VERSION = "0.22.0";
+export const CONTROL_COVERAGE_MINIMUM_VERSION = "0.22.1";
 const sourceTypes = new Set(["control", "requirement", "commitment", "policy", "document", "system", "component", "information-type", "vendor", "obligation", "obligation-rule", "person", "service-account", "access-grant", "data-request", "incident", "obligation-event", "appointment"]);
 const lifecycleFields = new Set(["status", "statusTransition", "retiredOn", "endsOn", "endDate", "validThrough"]);
 const unique = (ids) => [...new Set(ids || [])].sort();
@@ -45,6 +45,7 @@ function body(loaded, record) {
 }
 function revision(loaded, record, review = null) {
   const scope = record.type === "program" && review ? { id: record.id, type: record.type,
+    timezone: loaded.workspace.timezone || "UTC",
     controlIds: unique((record.controlIds || []).filter((id) => [review.controlId, ...(review.predecessorControlIds || [])].includes(id))),
     systemIds: unique((record.systemIds || []).filter((id) => review.systemIds?.includes(id))),
     requirementApplicability: (record.requirementApplicability || []).filter(({ requirementId }) => review.requirementIds?.includes(requirementId))
@@ -92,17 +93,22 @@ function requireRuntime(loaded) {
     throw new Error(`Adopt FileGRC ${CONTROL_COVERAGE_MINIMUM_VERSION} or newer in package.json and package-lock.json, and upgrade all hosted readers before recording temporal Control coverage. Existing dates, approvals and periods do not need migration.`);
   }
 }
-function beginsOn(record) {
+function timestampDate(value, timezone) {
+  return isRfc3339Timestamp(value) ? currentCalendarDate(timezone || "UTC", new Date(value)) : null;
+}
+function beginsOn(record, timezone) {
   if (record.type === "access-grant") return record.provisionedOn || record.approvedOn || null;
   if (record.type === "person") return record.startDate || null;
-  if (record.type === "incident") return record.occurredAt?.slice(0, 10) || null;
+  if (record.type === "incident") return timestampDate(record.occurredAt, timezone);
   return record.effectiveOn || record.startsOn || record.validFrom || record.receivedOn || record.occurredOn
-    || record.effectiveAt?.slice(0, 10) || record.occurredAt?.slice(0, 10) || null;
+    || timestampDate(record.effectiveAt, timezone) || timestampDate(record.occurredAt, timezone);
 }
 async function laterChange(loaded, original, current, end, asOf) {
   if (!current) return false;
   if (original && revision(loaded, current, original.review) === revision(original.workspace, original.record, original.review)) return true;
-  const currentStart = beginsOn(current), originalStart = original && beginsOn(original.record);
+  if (current.type === "program" && original && loaded.workspace.timezone !== original.workspace.workspace.timezone) return false;
+  const timezone = loaded.workspace.timezone || "UTC";
+  const currentStart = beginsOn(current, timezone), originalStart = original && beginsOn(original.record, original.workspace.workspace.timezone);
   if (current.type !== "control" && date(currentStart) && currentStart > end && original && (date(originalStart) && originalStart > end
     || ["planned", "proposed", "draft", "requested", "evaluating"].includes(original.record.status))) return true;
   // Exact owner impact decisions date the complete current state/history. A raw
@@ -122,7 +128,7 @@ async function laterChange(loaded, original, current, end, asOf) {
     const added = appended("completionResourceIds");
     if (added && added.every((id) => {
       const work = byId.get(id), period = coverageBounds(work?.coverage);
-      const on = period.start || work?.completedOn || work?.completedAt?.slice(0, 10);
+      const on = period.start || work?.completedOn || timestampDate(work?.completedAt, timezone);
       return date(on) && on > end;
     })) return true;
   }
@@ -130,8 +136,8 @@ async function laterChange(loaded, original, current, end, asOf) {
     const added = appended("ruleIds");
     const active = byId.get(current.activeRuleId);
     if (added && added.every((id) => ["proposed", "approved"].includes(byId.get(id)?.status)
-      && (!byId.get(id)?.effectiveAt || byId.get(id).effectiveAt.slice(0, 10) > end))
-      && (current.activeRuleId === original.record.activeRuleId || active?.effectiveAt?.slice(0, 10) > end)) return true;
+      && (!byId.get(id)?.effectiveAt || timestampDate(byId.get(id).effectiveAt, timezone) > end))
+      && (current.activeRuleId === original.record.activeRuleId || timestampDate(active?.effectiveAt, timezone) > end)) return true;
   }
   if (current.type === "access-grant" && ["revoked", "expired"].includes(current.status) && date(current.deprovisionedOn) && current.deprovisionedOn > end
     && changed.every((key) => ["status", "deprovisionedOn", "deprovisionedByIds", "deprovisionReason", "evidenceIds"].includes(key))
@@ -432,7 +438,7 @@ export async function saveControlCoverageReview(input, payload, { preview = fals
     const projected = { ...loaded, resources: [...loaded.resources, record] };
     const issues = await controlCoverageReviewIssues(projected, record, { allowUncommitted: true });
     if (issues.length) throw Object.assign(new Error(issues.map(({ message }) => message).join("\n")), { code: "FILEGRC_CONTROL_COVERAGE" });
-    if (preview) return { operation: "review-control-coverage", record, issues, preservesIndependentApprovals: true,
+    if (preview) return { operation: "review-control-coverage", record, issues, timezone: loaded.workspace.timezone || "UTC", preservesIndependentApprovals: true,
       sourceSelections: Object.keys(record.sourceRevisions).map((id) => ({ id, title: loaded.resources.find((item) => item.id === id)?.title })),
       proofSelections: unique([...(record.assertionEvidenceIds || []), ...(record.corroboratingEvidenceIds || []), ...(record.replacementEvidenceIds || [])]),
       guidance: "This is a bounded management assessment, not an auditor conclusion. Current readiness and all substantive source/approval checks remain required." };

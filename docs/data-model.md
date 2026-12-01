@@ -1696,7 +1696,7 @@ Instructions: A bounded owner operating assessment of actual Control duty applic
 
 Policy basis: Use dated service, commitment and governing duty facts, retained source snapshots and fixed verified Evidence. New scope cannot excuse an earlier duty, later remediation, or a missing pre-launch gate. No-trigger operation does not waive continuous readiness. Auditors separately corroborate management assertions and test both predecessor and replacement intervals.
 
-Timing: Use review-control-coverage to scaffold, preview exact committed source/proof bindings and save. Adopt FileGRC 0.22.0 or newer in the dependency and lockfile and upgrade hosted readers before adding these optional model v13 records. Review only closed historical intervals; later scope after the interval does not assert earlier operation. Preserve committed decisions; record a dated successor for corrections or contradictory in-window facts.
+Timing: Use review-control-coverage to scaffold, preview exact committed source/proof bindings and save. Adopt FileGRC 0.22.1 or newer in the dependency and lockfile and upgrade hosted readers before adding these optional model v13 records. Review only closed historical intervals; later scope after the interval does not assert earlier operation. Preserve committed decisions; record a dated successor for corrections or contradictory in-window facts.
 
 When reviewing:
 

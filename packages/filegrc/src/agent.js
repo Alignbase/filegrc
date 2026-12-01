@@ -97,7 +97,7 @@ export function buildAgentGuide(loaded, type, options = {}) {
     ...(type === "retention-schedule-item" && loaded.model.resources["retention-application"] ? { applyApprovedRule: "npx filegrc apply-retention-rule RULE_ID --scaffold" } : {}),
     ...(["control", "control-coverage-review"].includes(type) && loaded.model.resources["control-coverage-review"] ? { temporalCoverage: {
       scaffold: "npx filegrc review-control-coverage CONTROL_ID --scaffold --json",
-      instruction: "Optional v13 coverage decisions require a declared and locked FileGRC 0.22.0 or newer reader, including hosted readers. Review a closed interval with actual duty scope, source-effective dates, fixed proof and limitations. Preview then save the exact bound record. Legacy coverage checks remain unchanged without a decision; management decisions do not establish auditor testing or change engagement scope."
+      instruction: "Optional v13 coverage decisions require a declared and locked FileGRC 0.22.1 or newer reader, including hosted readers. Review a closed interval with actual duty scope, source-effective dates, fixed proof and limitations. Preview then save the exact bound record. Legacy coverage checks remain unchanged without a decision; management decisions do not establish auditor testing or change engagement scope."
     } } : {}),
     nonmaterialAmendments: Object.fromEntries(Object.entries(loaded.model.nonmaterialAmendments || {}).filter(([, rule]) => rule.resourceTypes.includes(type))),
     ...(options.preparationChecks ? { preparationChecks: options.preparationChecks } : {}),
