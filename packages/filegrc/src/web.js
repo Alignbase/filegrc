@@ -2915,10 +2915,62 @@ async function openObligationRuleActivation(ruleId) {
       : '<div><span>Cadence</span><strong>Every ' + esc(String(recurrence.interval)) + ' ' + esc(recurrence.unit) + (recurrence.interval === 1 ? "" : "s") + '</strong><small>Anchored ' + esc(recurrence.anchorMode === "activation" ? "at activation" : recurrence.anchorDate) + ' · first affected <b data-first-affected>' + esc(scaffold.review.firstAffectedOn || "none") + '</b></small></div>';
     const reviewSummary = '<section class="activation-review">' + scheduleReview + '<div><span>Population</span><strong>' + esc(selector ? properCase(selector.resourceType) : "Obligation scope") + '</strong><small>' + esc(selector ? selector.cutoff && "cutoff " + properCase(selector.cutoff) : "No selector") + '</small></div><div class="full"><span>Rationale</span><strong>' + esc(scaffold.review.rationale) + '</strong></div></section>';
     const cutoverOption = (value, label) => '<option value="' + value + '" ' + (scaffold.payload.cutoverDecision === value ? "selected" : "") + '>' + label + '</option>';
-    dialog.innerHTML = '<form><div class="dialog-head"><div><p class="kicker">Obligation schedule</p><h2>' + esc(scaffold.rule.title) + '</h2></div><button type="button" class="icon-button" data-dismiss aria-label="Close">×</button></div><p>Activation binds this reviewed schedule to ' + esc(scaffold.obligation.title) + ' in one write. <a href="#/resource/obligation-rule/' + encodeURIComponent(scaffold.rule.id) + '">Open the full rule</a>.</p>' + reviewSummary + (scaffold.openOccurrences.length ? '<p class="cutover-note">' + scaffold.openOccurrences.length + ' open ' + pluralize("occurrence", scaffold.openOccurrences.length) + ' need a cutover decision.</p>' : "") + '<div class="form-grid"><label class="field-group"><span>Approved on <span class="required-mark">Required</span></span><input name="approvedOn" type="date" required value="' + esc(scaffold.payload.approvedOn) + '"></label><label class="field-group"><span>Effective at <span class="required-mark">Required</span></span><input name="effectiveAt" type="datetime-local" required value="' + esc(scaffold.payload.effectiveLocal) + '"></label>' + (scaffold.priorRule ? '<label class="field-group"><span>Cutover</span><select name="cutoverDecision">' + cutoverOption("new-windows-only", "New windows only") + cutoverOption("keep-open-window", "Keep open occurrences") + cutoverOption("supersede-open-window", "Supersede open occurrences") + '</select></label>' : "") + '<fieldset class="field-group full"><legend>Approved by <span class="required-mark">Required</span></legend><div class="checkbox-list">' + scaffold.reviewerCandidates.map((person) => '<label><input type="checkbox" name="approver" value="' + esc(person.id) + '"><span>' + esc(person.title) + '<small>' + esc(person.id) + '</small></span></label>').join("") + '</div></fieldset><label class="field-group full confirmation"><input type="checkbox" name="confirmRevision" required><span>I reviewed revision <code>' + esc(scaffold.review.revision.slice(0, 12)) + '</code> and approve these terms.</span></label></div><div class="dialog-error" role="alert"></div><div class="dialog-actions"><button type="button" class="button" data-dismiss>Cancel</button><button type="submit" class="button primary">Activate schedule</button></div></form>';
+    dialog.innerHTML = '<form><div class="dialog-head"><div><p class="kicker">Obligation schedule</p><h2>' + esc(scaffold.rule.title) + '</h2></div><button type="button" class="icon-button" data-dismiss aria-label="Close">×</button></div><p>Activation binds this reviewed schedule to ' + esc(scaffold.obligation.title) + ' in one write. <a href="#/resource/obligation-rule/' + encodeURIComponent(scaffold.rule.id) + '">Open the full rule</a>.</p>' + reviewSummary + (scaffold.openOccurrences.length ? '<p class="cutover-note">' + scaffold.openOccurrences.length + ' open ' + pluralize("occurrence", scaffold.openOccurrences.length) + ' need a cutover decision.</p>' : "") + '<div class="form-grid"><label class="field-group"><span>Approved on <span class="required-mark">Required</span></span><input name="approvedOn" type="date" required value="' + esc(scaffold.payload.approvedOn) + '"></label><label class="field-group"><span>Effective at <span class="required-mark">Required</span></span><input name="effectiveAt" type="datetime-local" required value="' + esc(scaffold.payload.effectiveLocal) + '"></label>' + (scaffold.priorRule ? '<label class="field-group"><span>Cutover</span><select name="cutoverDecision">' + cutoverOption("new-windows-only", "New windows only") + cutoverOption("keep-open-window", "Keep open occurrences") + cutoverOption("supersede-open-window", "Supersede open occurrences") + cutoverOption("replace-initial-window", "Replace unrecorded initial window") + '</select></label>' : "") + '<fieldset class="field-group full"><legend>Approved by <span class="required-mark">Required</span></legend><div class="checkbox-list">' + scaffold.reviewerCandidates.map((person) => '<label><input type="checkbox" name="approver" value="' + esc(person.id) + '"><span>' + esc(person.title) + '<small>' + esc(person.id) + '</small></span></label>').join("") + '</div></fieldset><label class="field-group full confirmation"><input type="checkbox" name="confirmRevision" required><span>I reviewed revision <code>' + esc(scaffold.review.revision.slice(0, 12)) + '</code> and approve these terms.</span></label></div><div class="dialog-error" role="alert"></div><div class="dialog-actions"><button type="button" class="button" data-dismiss>Cancel</button><button type="submit" class="button primary">Activate schedule</button></div></form>';
+    const replacementPanel = document.createElement("section");
+    replacementPanel.className = "activation-review";
+    replacementPanel.dataset.initialWindowPreview = "";
+    dialog.querySelector(".form-grid").before(replacementPanel);
+    const cutoverInput = dialog.querySelector('select[name="cutoverDecision"]');
+    const activationForm = dialog.querySelector("form");
+    const confirmation = dialog.querySelector('input[name="confirmRevision"]');
+    const saveButton = dialog.querySelector('button[type="submit"]');
+    let replacementPreviewValid = false, replacementPreviewGeneration = 0, replacementPreviewTimer;
+    const activationPayload = () => ({ ...scaffold.payload, confirmedRevision: scaffold.review.revision,
+      approvedByIds: [...activationForm.querySelectorAll('input[name="approver"]:checked')].map(({ value }) => value),
+      approvedOn: activationForm.elements.approvedOn.value, effectiveLocal: activationForm.elements.effectiveAt.value,
+      ...(cutoverInput ? { cutoverDecision: cutoverInput.value } : {}) });
+    const refreshReplacement = async () => {
+      const generation = ++replacementPreviewGeneration;
+      replacementPanel.hidden = cutoverInput?.value !== "replace-initial-window";
+      replacementPreviewValid = false;
+      if (replacementPanel.hidden) { saveButton.disabled = false; return; }
+      confirmation.checked = false; saveButton.disabled = true;
+      const payload = activationPayload();
+      if (!payload.approvedByIds.length) {
+        replacementPanel.innerHTML = '<div class="full"><span>Initial window correction</span><strong>Select an Obligation owner or scoped Policy Owner to preview the exact dates.</strong></div>';
+        return;
+      }
+      replacementPanel.innerHTML = '<div class="full"><span>Initial window correction</span><strong>Checking the selected dates and authorization…</strong></div>';
+      try {
+        const response = await localFetch("/api/obligation-rule-activations/preview", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(payload) });
+        const plan = await response.json();
+        if (generation !== replacementPreviewGeneration || !dialog.isConnected) return;
+        if (!response.ok) throw new Error(plan.error || "The initial window cannot be replaced with these dates.");
+        const replacement = plan.review.initialWindowReplacement;
+        if (!replacement?.window || replacement.issues.length) throw new Error((replacement?.issues || ["The initial window cannot be replaced."]).join(" "));
+        replacementPanel.innerHTML = '<div class="full"><span>Initial window correction</span><strong>' + esc(replacement.window.dueWindowStart + " through " + replacement.window.dueWindowEnd) + '</strong><small>Retains the proven operating start. No saved work can be replaced.</small></div><div class="full"><span>Regular calendar windows</span><strong>' + esc(replacement.regularWindow.dueWindowStart + " through " + replacement.regularWindow.dueWindowEnd) + '</strong><small>Then ' + esc(replacement.followingWindow.dueWindowStart + " through " + replacement.followingWindow.dueWindowEnd) + '. No overlap.</small></div>';
+        replacementPreviewValid = true; saveButton.disabled = false;
+      } catch (error) {
+        if (generation !== replacementPreviewGeneration || !dialog.isConnected) return;
+        replacementPanel.innerHTML = '<div class="full"><span>Initial window correction unavailable</span><strong>' + esc(error.message) + '</strong></div>';
+      }
+    };
+    const scheduleReplacementPreview = () => {
+      clearTimeout(replacementPreviewTimer);
+      ++replacementPreviewGeneration; confirmation.checked = false; replacementPreviewValid = false;
+      replacementPanel.hidden = cutoverInput?.value !== "replace-initial-window";
+      saveButton.disabled = !replacementPanel.hidden;
+      if (!replacementPanel.hidden) {
+        replacementPanel.innerHTML = '<div class="full"><span>Initial window correction</span><strong>Checking the selected dates and authorization…</strong></div>';
+      }
+      replacementPreviewTimer = setTimeout(refreshReplacement, 250);
+    };
+    cutoverInput?.addEventListener("change", scheduleReplacementPreview);
+    activationForm.querySelectorAll('input[name="approvedOn"], input[name="effectiveAt"], input[name="approver"]').forEach(input => input.addEventListener("input", scheduleReplacementPreview));
     document.body.append(dialog);
     dialog.showModal();
-    dialog.addEventListener("close", () => dialog.remove());
+    dialog.addEventListener("close", () => { clearTimeout(replacementPreviewTimer); ++replacementPreviewGeneration; dialog.remove(); });
+    refreshReplacement();
     dialog.querySelectorAll("[data-dismiss]").forEach((button) => button.addEventListener("click", () => dialog.close()));
     const effectiveInput = dialog.querySelector('input[name="effectiveAt"]');
     effectiveInput.addEventListener("input", () => {
@@ -2929,6 +2981,7 @@ async function openObligationRuleActivation(ruleId) {
       event.preventDefault();
       const form = event.currentTarget;
       const error = dialog.querySelector(".dialog-error");
+      if (cutoverInput?.value === "replace-initial-window" && !replacementPreviewValid) return void (error.textContent = "Review a current valid initial-window preview before activation.");
       const approvedByIds = [...form.querySelectorAll('input[name="approver"]:checked')].map(({ value }) => value);
       if (!approvedByIds.length) return void (error.textContent = "Select at least one approver.");
       const button = form.querySelector('button[type="submit"]');
@@ -3852,6 +3905,9 @@ function renderDetail(main, type, id, params = new URLSearchParams()) {
     && !entry.record.effectiveAt && !entry.record.retiredOn
     && !state.resources.some(({ record }) => record.activeRuleId === entry.record.id || record.type === "obligation-occurrence" && record.ruleId === entry.record.id)
     ? '<button class="button" type="button" data-withdraw-obligation-rule>Withdraw rule</button>' : "";
+  const ruleActivationAction = !state.readOnly && type === "obligation-rule" && ["proposed", "approved"].includes(entry.record.status)
+    && !entry.record.effectiveAt && !entry.record.retiredOn
+    ? '<button class="button primary" type="button" data-review-obligation-rule>Review and activate schedule</button>' : "";
   const ruleCorrectionAction = !state.readOnly && type === "obligation-rule" && entry.record.status === "active" && entry.record.selector && entry.record.completionCoverage !== "whole-period" ? '<button class="button" type="button" data-correct-obligation-rule>Correct snapshot cutoff</button>' : "";
   const impactReview = entry.record.periodImpactReview;
   const periodImpactPanel = impactReview ? '<section class="panel nonmaterial-current-panel"><div class="panel-head"><h3>Period impact decision</h3></div><dl class="metadata"><div><dt>Reviewed on</dt><dd>' + esc(impactReview.reviewedOn) + '</dd></div><div><dt>Effective on</dt><dd>' + esc(impactReview.effectiveOn) + '</dd></div><div><dt>Reviewed by</dt><dd>' + (impactReview.reviewedByIds || []).map(id => esc(referenceTitle(id))).join(', ') + '</dd></div><div><dt>Conclusion</dt><dd>' + esc(humanize(impactReview.conclusion)) + '</dd></div></dl><p>' + esc(impactReview.rationale) + '</p></section>' : "";
@@ -3882,7 +3938,7 @@ function renderDetail(main, type, id, params = new URLSearchParams()) {
     ? '<a class="button" href="#/resources/' + encodeURIComponent(type) + '?review=1">' + (applicabilityStatus === "stale" ? "Reconfirm" : "Review") + ' applicability</a>'
     : "";
   const recordMenu = '<details class="record-overflow"><summary aria-label="More record actions" title="More record actions"><svg viewBox="0 0 18 4" aria-hidden="true"><circle cx="2" cy="2" r="2"></circle><circle cx="9" cy="2" r="2"></circle><circle cx="16" cy="2" r="2"></circle></svg></summary><div class="record-overflow-menu" aria-label="Record actions"><button type="button" data-record-modal="info">Record info</button><button type="button" data-record-modal="connections">Connections</button><button type="button" data-record-modal="history"' + (entry.historyLoaded === false ? ' disabled' : '') + '>File history' + (entry.historyLoaded === false ? ' (loading)' : '') + '</button>' + (mayDelete ? '<div class="record-overflow-separator"></div><button class="danger-text" type="button" data-delete-resource>Delete record</button>' : '') + '</div></details>';
-  main.innerHTML = '<div class="page"><div class="detail-head"><div><div class="breadcrumbs header-breadcrumbs"><a href="' + collectionHref + '">' + esc(collectionLabel) + '</a><span>/</span><span>' + esc(entry.record.title) + '</span></div><h2>' + esc(titleCase(entry.nonmaterialView?.record.title || entry.record.title)) + '</h2></div><div class="actions">' + reportingRouteSetActions + periodImpactAction + ruleWithdrawalAction + ruleCorrectionAction + amendmentAction + retentionApplicationAction + coverageReviewAction + auditCycleAction + auditPopulationCorrectionAction + (type === "audit" ? '<a class="button primary" href="#/audit-packet?auditId=' + encodeURIComponent(entry.record.id) + '">Audit Evidence &amp; Packet</a>' : "") + governanceActions + lifecycleActions + issueActions + applicabilityAction + addRecordContentAction + (!state.readOnly && !routeSetLocked && !recordLocked ? '<button class="button" id="edit-resource">Edit</button>' : "") + recordMenu + '</div></div>' + amendmentPanel + periodImpactPanel + ruleWithdrawalPanel + '<div class="detail-grid ' + (hasRecordBody ? "" : "detail-grid-structured") + (type === "control" ? " detail-control" : "") + '">' + detailMain + supportPanels + (hasStructuredMetadata ? recordFieldsPanel : "") + '</div></div>';
+  main.innerHTML = '<div class="page"><div class="detail-head"><div><div class="breadcrumbs header-breadcrumbs"><a href="' + collectionHref + '">' + esc(collectionLabel) + '</a><span>/</span><span>' + esc(entry.record.title) + '</span></div><h2>' + esc(titleCase(entry.nonmaterialView?.record.title || entry.record.title)) + '</h2></div><div class="actions">' + reportingRouteSetActions + periodImpactAction + ruleActivationAction + ruleWithdrawalAction + ruleCorrectionAction + amendmentAction + retentionApplicationAction + coverageReviewAction + auditCycleAction + auditPopulationCorrectionAction + (type === "audit" ? '<a class="button primary" href="#/audit-packet?auditId=' + encodeURIComponent(entry.record.id) + '">Audit Evidence &amp; Packet</a>' : "") + governanceActions + lifecycleActions + issueActions + applicabilityAction + addRecordContentAction + (!state.readOnly && !routeSetLocked && !recordLocked ? '<button class="button" id="edit-resource">Edit</button>' : "") + recordMenu + '</div></div>' + amendmentPanel + periodImpactPanel + ruleWithdrawalPanel + '<div class="detail-grid ' + (hasRecordBody ? "" : "detail-grid-structured") + (type === "control" ? " detail-control" : "") + '">' + detailMain + supportPanels + (hasStructuredMetadata ? recordFieldsPanel : "") + '</div></div>';
   main.querySelectorAll("[data-completion-requirements]").forEach((button) => button.addEventListener("click", () => openCompletionRequirementsDialog(button.dataset.completionRequirements)));
   main.querySelector("[data-review-period-impact]")?.addEventListener("click", () => openPeriodImpactReview(entry.record.id));
   main.querySelector("[data-review-control-coverage]")?.addEventListener("click", async () => {
@@ -3893,6 +3949,7 @@ function renderDetail(main, type, id, params = new URLSearchParams()) {
       openEditor("control-coverage-review", null, { seed: scaffold.record, controlCoverageReview: true, saveLabel: "Preview and record review", description: scaffold.guidance });
     } catch (error) { showError(error.message); }
   });
+  main.querySelector("[data-review-obligation-rule]")?.addEventListener("click", () => openObligationRuleActivation(entry.record.id));
   main.querySelector("[data-withdraw-obligation-rule]")?.addEventListener("click", () => openObligationRuleWithdrawal(entry.record.id));
   main.querySelector("[data-correct-obligation-rule]")?.addEventListener("click", () => openObligationRuleCorrection(entry.record.id));
   main.querySelector("[data-select-program-for-review]")?.addEventListener("click", () => {

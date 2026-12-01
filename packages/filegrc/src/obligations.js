@@ -1,3 +1,4 @@
+import { initialWindowReplacement, initialWindowRule, INITIAL_WINDOW_CUTOVER } from "./obligation-initial-window.js";
 import { isDeepStrictEqual } from "node:util";
 import { withAssessmentCache, calculationMemo } from "./calculation-cache.js";
 import { registerGovernedLookup, governedLookupWorkspace, governedContentBaseline, governedContentOperatingOrigin } from "./governed-content-baseline.js";
@@ -70,6 +71,7 @@ const COMPLETION_TIMESTAMP_FIELDS = [
 ];
 const MAX_PLANNED_ITEMS = 10_000;
 const CONTINUITY_RULE_PLAN = Symbol("continuity-rule-plan");
+const INITIAL_WINDOW_PLAN = Symbol("initial-window-plan");
 const SCAFFOLDED_COMPLETION_TYPES = new Set([
   "access-review", "attestation", "backup-test", "control-activity", "control-test",
   "evidence", "exercise", "meeting", "penetration-test", "policy-review",
@@ -127,6 +129,7 @@ function planObligationsUncached(resources, options) {
     && ["active", "proposed"].includes(record.status)
     && obligationBelongsToProgram(record, obligationProgram, byId, model)
     && (!options[CONTINUITY_RULE_PLAN] || record.id === options[CONTINUITY_RULE_PLAN].obligationId)
+    && (!options[INITIAL_WINDOW_PLAN] || record.id === options[INITIAL_WINDOW_PLAN].obligationId)
   ));
   const programStatusByObligationId = new Map(obligations.map((obligation) => [
     obligation.id, obligationProgramStatus(obligation, byId, asOf, model, now)
@@ -148,8 +151,9 @@ function planObligationsUncached(resources, options) {
   };
 
   for (const obligation of obligations) {
+    const obligationCalendarStart = calendarItems.length;
     const selectedRule = byId.get(obligation.activeRuleId);
-    const planningRule = options[CONTINUITY_RULE_PLAN]
+    const planningRule = options[INITIAL_WINDOW_PLAN] ? byId.get(options[INITIAL_WINDOW_PLAN].ruleId) : options[CONTINUITY_RULE_PLAN]
       ? byId.get(options[CONTINUITY_RULE_PLAN].ruleId)
       : obligation.scheduleMode === "rule"
       ? obligationRule(obligation, byId, { now, includeProposed: true })
@@ -200,21 +204,23 @@ function planObligationsUncached(resources, options) {
     }
 
     const configuredAnchor = schedule.recurrence?.anchorDate || schedule.startsOn;
-    const { recurrence, activationDate, continuityPreserved } = obligationScheduleRecurrence(
+    const { recurrence, activationDate: regularActivation, continuityPreserved } = obligationScheduleRecurrence(
       obligation, rule, byId, model, workspace?.timezone || "UTC", new Set(), asOf
     );
+    const activationDate = options[INITIAL_WINDOW_PLAN]?.window.dueWindowStart || regularActivation;
     if (!validCalendarRecurrence(recurrence)) continue;
-    const from = rule
+    const from = options[INITIAL_WINDOW_PLAN] ? requestedFrom || activationDate : rule
       ? [requestedFrom || recurrence.anchorDate, activationDate].filter(Boolean).sort().at(-1)
       : requestedFrom || recurrence.anchorDate;
-    let index = Math.max(0, calendarOccurrenceIndex(recurrence, from));
+    let index = options[INITIAL_WINDOW_PLAN] ? 0 : Math.max(0, calendarOccurrenceIndex(recurrence, from));
     while (index > 0) {
       const previousWindow = scanCalendarWindow(recurrence, schedule.window, index);
       if (!previousWindow || previousWindow.overdueOn <= from) break;
       index -= 1;
     }
     for (; ; index += 1) {
-      const window = scanCalendarWindow(recurrence, schedule.window, index);
+      if (options[INITIAL_WINDOW_PLAN] && index > 0) break;
+      const window = options[INITIAL_WINDOW_PLAN] ? { ...options[INITIAL_WINDOW_PLAN].window } : scanCalendarWindow(recurrence, schedule.window, index);
       if (!window || window.dueWindowStart > through) break;
       const cycleWindowStart = window.dueWindowStart;
       rule = planningRule;
@@ -330,7 +336,7 @@ function planObligationsUncached(resources, options) {
         key: `${obligation.id}:${window.dueWindowStart}`,
         kind: "calendar",
         activationOn: activationDate || null,
-        ...(continuityPreserved || rule?.id !== planningRule?.id ? { continuityNotice: calendarContinuityNotice(reconciliation) } : {}),
+        ...(options[INITIAL_WINDOW_PLAN] ? { continuityNotice: "This owner-corrected initial window retains its proven operating start. Regular calendar cycles follow without overlap." } : continuityPreserved || rule?.id !== planningRule?.id ? { continuityNotice: calendarContinuityNotice(reconciliation) } : {}),
         cycleWindowStart,
         configuredAnchor: configuredAnchor || null,
         initialCycleNotice: activationDate && window.dueWindowStart > activationDate
@@ -374,6 +380,20 @@ function planObligationsUncached(resources, options) {
       });
       plannedOccurrenceKeys.add(occurrenceKey);
       if (options.firstOnly) break;
+    }
+    if (!options[INITIAL_WINDOW_PLAN] && !options[CONTINUITY_RULE_PLAN]) {
+      const loaded = options.loaded || { root: options.root, resources: records, model, workspace };
+      const bridgeRule = initialWindowRule(loaded, planningRule);
+      const bridge = bridgeRule && initialWindowReplacement(loaded, bridgeRule);
+      if (bridge?.window && !bridge.issues.length && bridge.window.dueWindowStart <= through) {
+        const inherited = planObligationsUncached(resources, { ...options,
+          [INITIAL_WINDOW_PLAN]: { obligationId: obligation.id, ruleId: bridgeRule.id, window: bridge.window } }).calendarItems;
+        for (const item of inherited.filter(item => item.obligationId === obligation.id && item.ruleId === bridgeRule.id && item.dueWindowStart === bridge.window.dueWindowStart)) {
+          if (calendarItems.some(candidate => candidate.occurrenceKey === item.occurrenceKey)) continue;
+          if (calendarItems.length >= MAX_PLANNED_ITEMS) throw new Error("Narrow the obligation query; too many calendar windows are required.");
+          calendarItems.splice(obligationCalendarStart, 0, item); plannedOccurrenceKeys.add(item.occurrenceKey);
+        }
+      }
     }
   }
 
@@ -468,7 +488,7 @@ function planObligationsUncached(resources, options) {
   // Keeping an old window is distinct from inheriting its recurrence clock.
   // A changed cadence may start new work, but cannot erase an unrecorded,
   // unfinished window that management explicitly chose to keep.
-  if (!options[CONTINUITY_RULE_PLAN]) for (const obligation of obligations) {
+  if (!options[CONTINUITY_RULE_PLAN] && !options[INITIAL_WINDOW_PLAN]) for (const obligation of obligations) {
     let successor = obligationRule(obligation, byId, { now });
     const seen = new Set();
     while (["keep-open-window", "correct-open-window"].includes(successor?.cutoverDecision) && !seen.has(successor.id)) {
@@ -1247,22 +1267,32 @@ function requireMutationRevision(revision, target) {
   }
 }
 
+function obligationActivationError(message, code = "FILEGRC_OBLIGATION_RULE_ACTIVATION") {
+  return Object.assign(new Error(message), { code });
+}
+
+function obligationActivationTimestamp(local, timezone) {
+  try { return timestampFromLocalDateTime(local, timezone); }
+  catch (error) { throw obligationActivationError(error.message); }
+}
+
 export async function scaffoldObligationRuleActivation(input, options = {}) {
-  const loaded = await loadWorkspace(input);
+  const loaded = typeof input === "object" && input.entries ? input : await loadWorkspace(input);
   if (!modelSupports(loaded.model, "rolled-up-obligations")) {
-    throw new Error("Obligation rule activation requires data model v9.");
+    throw obligationActivationError("Obligation rule activation requires data model v9.");
   }
   const ruleEntry = loaded.entries.find(({ record }) => (
     record.type === "obligation-rule" && record.id === options.ruleId
   ));
-  if (!ruleEntry) throw new Error(`Obligation rule "${options.ruleId || ""}" was not found.`);
+  if (!ruleEntry) throw obligationActivationError(`Obligation rule "${options.ruleId || ""}" was not found.`);
+  if (!ruleEntry.record.recurrence || !["calendar", "event"].includes(ruleEntry.record.recurrence.mode)) throw obligationActivationError("Complete the actual recurrence before activating this schedule.");
   if (!["proposed", "approved"].includes(ruleEntry.record.status)) {
-    throw new Error(`Obligation rule "${ruleEntry.record.id}" is already ${ruleEntry.record.status}.`);
+    throw obligationActivationError(`Obligation rule "${ruleEntry.record.id}" is already ${ruleEntry.record.status}.`);
   }
   const obligationEntry = loaded.entries.find(({ record }) => (
     record.type === "obligation" && record.id === ruleEntry.record.obligationId
   ));
-  if (!obligationEntry) throw new Error(`Obligation "${ruleEntry.record.obligationId}" was not found.`);
+  if (!obligationEntry) throw obligationActivationError(`Obligation "${ruleEntry.record.obligationId}" was not found.`);
   const priorEntry = obligationEntry.record.activeRuleId && obligationEntry.record.activeRuleId !== ruleEntry.record.id
     ? loaded.entries.find(({ record }) => record.id === obligationEntry.record.activeRuleId)
     : null;
@@ -1275,19 +1305,20 @@ export async function scaffoldObligationRuleActivation(input, options = {}) {
       ))
     : [];
   const now = options.now ? new Date(options.now) : new Date();
-  if (Number.isNaN(now.getTime())) throw new Error("A valid activation time is required.");
-  const date = options.approvedOn || currentCalendarDate(loaded.workspace.timezone, now);
+  if (Number.isNaN(now.getTime())) throw obligationActivationError("A valid activation time is required.");
+  const timezone = options.timezone || ruleEntry.record.timezone || loaded.workspace.timezone;
+  const date = options.approvedOn || currentCalendarDate(timezone, now);
   const suggestedInstant = new Date(now.getTime() + 5 * 60 * 1000);
   const effectiveLocal = options.effectiveLocal
     || (options.effectiveAt
-      ? localDateTimeValue(options.effectiveAt, loaded.workspace.timezone)
-      : localDateTimeValue(suggestedInstant, loaded.workspace.timezone).replace(/:\d{2}$/, ":00"));
+      ? localDateTimeValue(options.effectiveAt, timezone)
+      : localDateTimeValue(suggestedInstant, timezone).replace(/:\d{2}$/, ":00"));
   const effectiveAt = options.effectiveLocal
-    ? timestampFromLocalDateTime(effectiveLocal, loaded.workspace.timezone)
-    : options.effectiveAt || timestampFromLocalDateTime(effectiveLocal, loaded.workspace.timezone);
-  const effectiveOn = currentCalendarDate(loaded.workspace.timezone, new Date(effectiveAt));
+    ? obligationActivationTimestamp(effectiveLocal, timezone)
+    : options.effectiveAt || obligationActivationTimestamp(effectiveLocal, timezone);
+  const effectiveOn = currentCalendarDate(timezone, new Date(effectiveAt));
   const reviewRecurrence = ruleEntry.record.recurrence.anchorMode === "activation"
-    ? obligationRuleRecurrence({ ...ruleEntry.record, effectiveAt, timezone: loaded.workspace.timezone })
+    ? obligationRuleRecurrence({ ...ruleEntry.record, effectiveAt, timezone })
     : ruleEntry.record.recurrence;
   const review = {
     revision: contentRevision(ruleEntry.source),
@@ -1299,6 +1330,9 @@ export async function scaffoldObligationRuleActivation(input, options = {}) {
     firstAffectedOn: ruleEntry.record.recurrence.mode === "calendar"
       ? nextCalendarOccurrence(reviewRecurrence, effectiveOn)
       : null,
+    ...(priorEntry ? { initialWindowReplacement: initialWindowReplacement(loaded, { ...ruleEntry.record,
+      supersedesId: priorEntry.record.id, cutoverDecision: INITIAL_WINDOW_CUTOVER, effectiveAt, approvedOn: date,
+      approvedByIds: options.approvedByIds || [], timezone }, { candidate: true, checkAuthority: false }) } : {}),
     ...(priorEntry ? {
       prior: {
         id: priorEntry.record.id,
@@ -1321,8 +1355,8 @@ export async function scaffoldObligationRuleActivation(input, options = {}) {
       approvedOn: date,
       effectiveAt,
       effectiveLocal,
-      timezone: options.timezone || loaded.workspace.timezone,
-      ...(priorEntry ? { cutoverDecision: options.cutoverDecision || (openOccurrenceEntries.length ? "keep-open-window" : "new-windows-only") } : {}),
+      timezone,
+      ...(priorEntry ? { cutoverDecision: options.cutoverDecision || ruleEntry.record.cutoverDecision || (openOccurrenceEntries.length ? "keep-open-window" : "new-windows-only") } : {}),
       expectedRevisions: {
         [ruleEntry.record.id]: contentRevision(ruleEntry.source),
         [obligationEntry.record.id]: contentRevision(obligationEntry.source),
@@ -1336,18 +1370,26 @@ export async function scaffoldObligationRuleActivation(input, options = {}) {
   };
 }
 
-export async function activateObligationRule(input, options = {}) {
-  const scaffold = await scaffoldObligationRuleActivation(input, options);
-  if (!(options.approvedByIds || []).length) throw new Error("Select at least one person who approved this rule.");
-  if (!revisionsMatch("content", options.confirmedRevision, scaffold.review.revision)) {
-    throw new Error("Confirm the current Obligation rule revision before activation.");
+export function planObligationRuleActivation(input, options = {}) {
+  return withAssessmentCache(() => planObligationRuleActivationUncached(input, options));
+}
+
+async function planObligationRuleActivationUncached(input, options) {
+  const loaded = typeof input === "object" && input.entries ? input : await loadWorkspace(input);
+  const scaffold = await scaffoldObligationRuleActivation(loaded, options);
+  for (const [id, revision] of Object.entries(options.expectedRevisions || {})) {
+    const entry = loaded.entries.find(({ record }) => record.id === id);
+    if (!entry || !revisionsMatch("content", revision, contentRevision(entry.source))) throw obligationActivationError("An Obligation activation source changed. Scaffold and review the current revisions again.", "FILEGRC_OBLIGATION_RULE_STALE");
   }
-  const loaded = await loadWorkspace(input);
+  if (!(options.approvedByIds || []).length) throw obligationActivationError("Select at least one person who approved this rule.");
+  if (!revisionsMatch("content", options.confirmedRevision, scaffold.review.revision)) {
+    throw obligationActivationError("Confirm the current Obligation rule revision before activation.");
+  }
   const approverIds = [...new Set(options.approvedByIds || [])];
   if (approverIds.some((id) => !loaded.resources.some((record) => (
     record.type === "person" && record.id === id && record.status === "active"
   )))) {
-    throw new Error("Every Obligation rule approver must be an active Person.");
+    throw obligationActivationError("Every Obligation rule approver must be an active Person.");
   }
   const rule = loaded.resources.find((record) => record.id === scaffold.rule.id);
   const obligation = loaded.resources.find((record) => record.id === scaffold.obligation.id);
@@ -1357,15 +1399,15 @@ export async function activateObligationRule(input, options = {}) {
     .filter(Boolean);
   const approvedOn = options.approvedOn || scaffold.payload.approvedOn;
   const effectiveAt = options.effectiveLocal
-    ? timestampFromLocalDateTime(options.effectiveLocal, scaffold.payload.timezone)
+    ? obligationActivationTimestamp(options.effectiveLocal, scaffold.payload.timezone)
     : options.effectiveAt || scaffold.payload.effectiveAt;
   const effectiveOn = currentCalendarDate(options.timezone || scaffold.payload.timezone, new Date(effectiveAt));
   const now = options.now ? new Date(options.now) : new Date();
-  if (Number.isNaN(now.getTime())) throw new Error("A valid activation time is required.");
+  if (Number.isNaN(now.getTime())) throw obligationActivationError("A valid activation time is required.");
   const today = currentCalendarDate(options.timezone || scaffold.payload.timezone, now);
-  if (approvedOn > today) throw new Error("The rule approval date cannot be in the future.");
-  if (effectiveOn < approvedOn) throw new Error("The rule effective time cannot be before approval.");
-  if (new Date(effectiveAt) < now) throw new Error("The rule effective time cannot be in the past.");
+  if (approvedOn > today) throw obligationActivationError("The rule approval date cannot be in the future.");
+  if (effectiveOn < approvedOn) throw obligationActivationError("The rule effective time cannot be before approval.");
+  if (new Date(effectiveAt) < now) throw obligationActivationError("The rule effective time cannot be in the past.");
   const ruleModeObligation = {
     ...obligation,
     status: "active",
@@ -1392,17 +1434,25 @@ export async function activateObligationRule(input, options = {}) {
     ruleModeObligation
   ];
   const cutoverDecision = options.cutoverDecision || scaffold.payload.cutoverDecision;
+  if (cutoverDecision === INITIAL_WINDOW_CUTOVER) {
+    const replacement = initialWindowReplacement(loaded, updates[0], { candidate: true });
+    if (replacement?.issues.length) throw obligationActivationError(replacement.issues.join(" "));
+  }
   if (prior && openOccurrences.length && cutoverDecision === "new-windows-only") {
-    throw new Error("This rule has open occurrences. Keep them open or supersede them at cutover.");
+    throw obligationActivationError("This rule has open occurrences. Keep them open or supersede them at cutover.");
   }
   if (cutoverDecision === "supersede-open-window") {
     updates.push(...openOccurrences.map((record) => ({ ...record, status: "superseded" })));
   }
   if (prior) updates.push({ ...prior, status: "retired", retiredOn: effectiveOn });
+  return { review: scaffold.review, update: updates, expectedRevisions: options.expectedRevisions || scaffold.payload.expectedRevisions };
+}
+
+export async function activateObligationRule(input, options = {}) {
+  const plan = await planObligationRuleActivation(input, options);
   return applyResourceBatch(input, {
     workflowCapability: INTERNAL_WORKFLOW_CAPABILITIES.obligationRuleActivation,
-    update: updates,
-    expectedRevisions: options.expectedRevisions || scaffold.payload.expectedRevisions
+    update: plan.update, expectedRevisions: plan.expectedRevisions
   });
 }
 
@@ -2363,7 +2413,7 @@ function calendarContinuityRules(obligation, rule, byId, timezone) {
 
 // A later readiness dependency does not restart an already operating business
 // calendar. Recover its actual initial context, never a raw date or Git time.
-function historicalScheduleOrigin(obligation, rule, byId, model, timezone, asOf) {
+export function historicalScheduleOrigin(obligation, rule, byId, model, timezone, asOf) {
   const loaded = governedLookupWorkspace(byId);
   if (rule.recurrence?.mode !== "calendar" || !loaded?.root || !modelSupports(model, "operating-preparation")) return null;
   return calculationMemo(loaded.resources, "obligation-calendar-origin", [obligation, rule, model, timezone, asOf, loaded.historicalCommit || null], () => {

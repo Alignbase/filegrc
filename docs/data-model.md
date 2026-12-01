@@ -2803,7 +2803,7 @@ Record Markdown: available when needed as an implicit companion file.
 | `approvedOn` | date | Conditional | Required when `status` is one of `approved`, `active`, `retired`. |
 | `effectiveAt` | timestamp | Conditional | Required when `status` is one of `active`, `retired`. |
 | `timezone` | string (timezone) | Conditional | Required when `status` is one of `approved`, `active`, `retired`. |
-| `cutoverDecision` | enum | No | Values: `new-windows-only`, `supersede-open-window`, `keep-open-window`, `correct-open-window` |
+| `cutoverDecision` | enum | No | Values: `new-windows-only`, `supersede-open-window`, `keep-open-window`, `correct-open-window`, `replace-initial-window` |
 | `supersedesId` | id | No | References: `obligation-rule` |
 | `retiredOn` | date | Conditional | Required when `status` is `retired`. |
 | `preparationPurpose` | enum | No | Preparation purpose Values: `operation`, `applicability-review`, `test-execution` |

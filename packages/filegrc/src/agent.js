@@ -93,6 +93,11 @@ export function buildAgentGuide(loaded, type, options = {}) {
       historical: "Preserve old approvals, dates and frozen member dispositions. A correction requires actual current authorization and retained committed occurrence rows; it does not approve shared schedule oversight."
     } } : {}),
     ...(fields.periodImpactReview ? { periodImpactReview: { scaffold: "npx filegrc review-period-impact RESOURCE_ID --scaffold --json", instruction: "Adopt a declared and locked FileGRC 0.21.6 or newer reader first. Bind the actual effective date, reviewers and impact/continuity conclusion to the current facts and all companion procedures. Reuse prior review facts. This does not replace approval, source coverage, Policy Events or Evidence verification." } } : {}),
+    ...(type === "obligation-rule" && fields.cutoverDecision?.values?.includes("replace-initial-window") ? { initialWindowReplacement: {
+      minimumReader: "0.23.0", scaffold: "npx filegrc activate-obligation-rule PROPOSED_SUCCESSOR_ID --scaffold --json",
+      preview: "npx filegrc activate-obligation-rule PROPOSED_SUCCESSOR_ID payload.json --preview --json",
+      instruction: "For an unmaterialized still-open initial point-review duty, an authorized owner may choose replace-initial-window. Preserve the duty, cadence, source IDs and proof requirements. The bridge retains the proven operating start and ends the day before the successor's future fixed anchor; regular cycles follow without overlap. Saved work, overdue deadlines, whole-period duties, scope changes and deadline extensions require their normal retained-history workflows. Approval and effective dates stay actual; commit activation before recording bridge work. Prior independent approvals are preserved, and their current-design checks remain authoritative."
+    } } : {}),
     ...(type === "obligation-rule" && fields.status.values.includes("withdrawn") ? { withdrawal: "npx filegrc withdraw-obligation-rule RULE_ID --scaffold --json" } : {}),
     ...(type === "retention-schedule-item" && loaded.model.resources["retention-application"] ? { applyApprovedRule: "npx filegrc apply-retention-rule RULE_ID --scaffold" } : {}),
     ...(["control", "control-coverage-review"].includes(type) && loaded.model.resources["control-coverage-review"] ? { temporalCoverage: {

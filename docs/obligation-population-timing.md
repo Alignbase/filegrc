@@ -38,3 +38,24 @@ npx filegrc reconcile-obligation OBLIGATION_ID --scaffold --window-start ORIGINA
 ```
 
 Review and fill the normal reconciliation conclusion, reviewers and actual reconciliation time. Save that mutation through `reconcile-obligation`, validate, and inspect the Git diff before committing. Keep original operating records byte-for-byte unchanged when their work facts remain accurate. A limited recovery test continues to prove only the recovery scope it actually tested.
+
+## Correct an unrecorded initial calendar window
+
+FileGRC 0.23.0 adds an explicit `replace-initial-window` cutover for model v13. Adopt a declared and locked 0.23 reader, including hosted readers, before using it. Existing source needs no migration.
+
+Use this route when a still-open initial point review needs a shorter bridge into its regular calendar. For example, retain a proven July 5 operating start, end the initial window September 30, then run October 1–December 31 and January 1–March 31. Create and commit a proposed successor with the same duty, cadence, population, source IDs, preparation purpose and proof requirements. Give it the future fixed calendar anchor and the owner's actual rationale. Keep the prior rules and approvals.
+
+```sh
+npx filegrc activate-obligation-rule PROPOSED_SUCCESSOR_ID --scaffold --json > activation.json
+```
+
+Inspect `review.initialWindowReplacement`: it shows the proven original window, corrected initial window and next two regular windows. Fill `payload.confirmedRevision` with `review.revision`, choose `payload.cutoverDecision` as `replace-initial-window`, and name an actual active Obligation owner or scoped Policy Owner in `approvedByIds`. Use the actual approval date and a current or future effective time. When supplying an RFC 3339 `effectiveAt` directly, remove `effectiveLocal` so it cannot override that timestamp.
+
+```sh
+npx filegrc activate-obligation-rule PROPOSED_SUCCESSOR_ID activation.json --preview --json > preview.json
+npx filegrc activate-obligation-rule PROPOSED_SUCCESSOR_ID activation.json --json
+```
+
+Review the preview before applying. Commit activation before recording any bridge work, then use the normal completion or reconciliation workflow. The same calculation supplies the browser, HTTP API and evidence packets. The bridge retains its actual operating start; this does not backdate the successor's approval or activation.
+
+This first version requires unmaterialized initial work. Saved occurrences, recorded completion, overdue work, whole-period duties, changed scope or proof, deadline extensions and overlapping calendar windows fail closed. Preserve that history through the appropriate existing workflow instead. The correction does not complete work, change candidate dates, or replace independent schedule oversight. A materially changed schedule remains subject to its normal current-design review.

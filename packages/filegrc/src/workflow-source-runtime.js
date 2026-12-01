@@ -49,6 +49,7 @@ export function assertWorkflowSourceRuntimeAdopted(loaded) {
   if (!workflowSourceRuntimeAdopted(loaded)) throw Object.assign(new Error(instruction), { code: "FILEGRC_SOURCE_RUNTIME_ADOPTION" });
 }
 export function assertWorkflowSourceRecordAdopted(loaded, record) {
+  if (record?.cutoverDecision === "replace-initial-window" && !workflowSourceRuntimeAdopted(loaded, loaded.historicalCommit || null, "0.23.0")) throw new Error("Adopt FileGRC 0.23.0 or newer and upgrade every reader before saving an initial-window replacement.");
   if (usesNewSource(record)) assertWorkflowSourceRuntimeAdopted(loaded);
 }
 
@@ -58,6 +59,7 @@ function usesNewSource(record) {
 }
 
 export function workflowSourceRuntimeIssues(loaded) {
+  if (loaded.resources.some(record => record.cutoverDecision === "replace-initial-window") && !workflowSourceRuntimeAdopted(loaded, loaded.historicalCommit || null, "0.23.0")) return [{ severity: "error", code: "initial-window-runtime-adoption-required", path: "package-lock.json", message: "Adopt FileGRC 0.23.0 or newer and upgrade every reader before saving an initial-window replacement." }];
   const current = loaded.resources.filter(usesNewSource);
   const index = loaded.root ? getDataRecordHistoryIndex(loaded.root) : null;
   const firstUses = new Map();
