@@ -49,6 +49,7 @@ export function assertWorkflowSourceRuntimeAdopted(loaded) {
   if (!workflowSourceRuntimeAdopted(loaded)) throw Object.assign(new Error(instruction), { code: "FILEGRC_SOURCE_RUNTIME_ADOPTION" });
 }
 export function assertWorkflowSourceRecordAdopted(loaded, record) {
+  if (record?.type === "control-activity" && record.profileId === "custom" && !workflowSourceRuntimeAdopted(loaded, loaded.historicalCommit || null, "0.24.1")) throw new Error("Adopt FileGRC 0.24.1 or newer and restart every reader before saving a custom Control Activity profile.");
   if (record?.type === "approval-change-assessment" && !workflowSourceRuntimeAdopted(loaded, loaded.historicalCommit || null, "0.24.0")) throw new Error("Adopt FileGRC 0.24.0 and upgrade every reader before saving approval change assessments.");
   if (record?.cutoverDecision === "replace-initial-window" && !workflowSourceRuntimeAdopted(loaded, loaded.historicalCommit || null, "0.23.0")) throw new Error("Adopt FileGRC 0.23.0 or newer and upgrade every reader before saving an initial-window replacement.");
   if (usesNewSource(record)) assertWorkflowSourceRuntimeAdopted(loaded);
@@ -60,6 +61,7 @@ function usesNewSource(record) {
 }
 
 export function workflowSourceRuntimeIssues(loaded) {
+  if (loaded.resources.some(record => record.type === "control-activity" && record.profileId === "custom") && !workflowSourceRuntimeAdopted(loaded, loaded.historicalCommit || null, "0.24.1")) return [{ severity: "error", code: "custom-activity-runtime-adoption-required", path: "package-lock.json", message: "Adopt FileGRC 0.24.1 or newer and restart every reader before saving a custom Control Activity profile." }];
   if (loaded.resources.some(record => record.type === "approval-change-assessment") && !workflowSourceRuntimeAdopted(loaded, loaded.historicalCommit || null, "0.24.0")) return [{ severity: "error", code: "approval-assessment-runtime-adoption-required", path: "package-lock.json", message: "Adopt FileGRC 0.24.0 and upgrade every reader before using approval change assessments." }];
   if (loaded.resources.some(record => record.cutoverDecision === "replace-initial-window") && !workflowSourceRuntimeAdopted(loaded, loaded.historicalCommit || null, "0.23.0")) return [{ severity: "error", code: "initial-window-runtime-adoption-required", path: "package-lock.json", message: "Adopt FileGRC 0.23.0 or newer and upgrade every reader before saving an initial-window replacement." }];
   const current = loaded.resources.filter(usesNewSource);

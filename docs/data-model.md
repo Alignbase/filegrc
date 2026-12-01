@@ -2660,7 +2660,7 @@ Record Markdown: shown by default as an implicit companion file.
 | Field | Type | Required | Notes |
 | --- | --- | --- | --- |
 | `status` | enum | Yes | Values: `planned`, `complete`, `externally-managed`, `canceled` |
-| `profileId` | enum | Yes | Completion profile Values: `endpoint-verification`, `inventory-review`, `log-review`, `network-review`, `continuity-review`, `control-design-review`, `performance-review`, `workforce-review`, `personal-device-approval`, `security-scan` |
+| `profileId` | enum | Yes | Completion profile Values: `endpoint-verification`, `inventory-review`, `log-review`, `network-review`, `continuity-review`, `control-design-review`, `performance-review`, `workforce-review`, `personal-device-approval`, `security-scan`, `custom` |
 | `obligationId` | id | No | References: `obligation` |
 | `controlIds` | array of id | No | References: `control` |
 | `scopeResourceIds` | array of id | Yes | Relation group: `obligation-scope`. References: `workspace`, `person`, `appointment`, `service-account`, `team`, `system`, `asset`, `document`, `framework`, `requirement`, `commitment`, `complementary-control`, `control`, `policy`, `training`, `risk`, `vendor`, `access-grant`, `vulnerability`, `incident`, `audit`, `source-coverage`, `retention-schedule-item`, `requirement-mapping`, `component`, `information-type` |

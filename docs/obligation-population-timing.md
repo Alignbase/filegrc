@@ -59,3 +59,9 @@ npx filegrc activate-obligation-rule PROPOSED_SUCCESSOR_ID activation.json --jso
 Review the preview before applying. Commit activation before recording any bridge work, then use the normal completion or reconciliation workflow. The same calculation supplies the browser, HTTP API and evidence packets. The bridge retains its actual operating start; this does not backdate the successor's approval or activation.
 
 This first version requires unmaterialized initial work. Saved occurrences, recorded completion, overdue work, whole-period duties, changed scope or proof, deadline extensions and overlapping calendar windows fail closed. Preserve that history through the appropriate existing workflow instead. The correction does not complete work, change candidate dates, or replace independent schedule oversight. A materially changed schedule remains subject to its normal current-design review.
+
+## Custom operating activity completions
+
+A custom Obligation may select `control-activity` in its `customActivity.completionResourceTypes`. Its native completion scaffold uses the generic `custom` profile, which retains the normal performer, scope, method, result, reviewer, actual completion/review dates and required Evidence checks. Do not label a custom reconciliation as a log review or scan merely to fit a profile.
+
+Adopt and lock FileGRC 0.24.1 or newer, and restart local and hosted readers before saving this profile. The 0.24.0 scaffold emitted `custom` but its model rejected that value; older readers reject these repaired records. Other custom completion resource types keep their own requirements, and the custom Obligation has no global completion profile. Completing the actual work does not rewrite its schedule, independent approval or owner change assessment.

@@ -8,8 +8,8 @@ import { scaffoldCollectionReview, applyCollectionReview } from "../../src/colle
 import { scaffoldObligationRuleActivation, activateObligationRule } from "../../src/obligations.js";
 import { scaffoldApprovalChangeAssessment } from "../../src/approval-change-assessment.js";
 
-export async function makeApprovalChangeWorkspace(root, { second = false } = {}) {
-  const f = await makeScheduleContinuityWorkspace(root, { complete: false, activateAfterLegacy: true,
+export async function makeApprovalChangeWorkspace(root, { second = false, customActivity = false } = {}) {
+  const f = await makeScheduleContinuityWorkspace(root, { complete: false, activateAfterLegacy: true, ...(customActivity ? { activityType: "custom", obligationOverride: { customActivity: { title: "Quarterly operating reconciliation", completionResourceTypes: ["control-activity"] } } } : {}),
     ruleOverride: { recurrence: { mode: "calendar", unit: "month", interval: 3, anchorDate: "2026-07-01", anchorMode: "activation" }, window: undefined } });
   await writeJson(join(root, "package.json"), { private: true, dependencies: { filegrc: "^0.24.0" } });
   await writeJson(join(root, "package-lock.json"), { lockfileVersion: 3, packages: { "": { dependencies: { filegrc: "^0.24.0" } }, "node_modules/filegrc": { version: "0.24.0" } } });

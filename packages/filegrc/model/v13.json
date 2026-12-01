@@ -8426,7 +8426,8 @@
             "performance-review",
             "workforce-review",
             "personal-device-approval",
-            "security-scan"
+            "security-scan",
+            "custom"
           ],
           "label": "Completion profile",
           "filter": true
@@ -13533,6 +13534,18 @@
     },
     "security-scan": {
       "title": "Security scan",
+      "resourceType": "control-activity",
+      "requiredFacts": [
+        "performerIds",
+        "scopeResourceIds",
+        "method",
+        "result",
+        "reviewerIds",
+        "completedAt"
+      ]
+    },
+    "custom": {
+      "title": "Custom operating activity",
       "resourceType": "control-activity",
       "requiredFacts": [
         "performerIds",
