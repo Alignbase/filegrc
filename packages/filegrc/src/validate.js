@@ -1,3 +1,4 @@
+import { approvalChangeAssessmentIssues } from "./approval-change-assessment.js";
 import { initialWindowReplacement, INITIAL_WINDOW_CUTOVER } from "./obligation-initial-window.js";
 import { registerGovernedLookup } from "./governed-content-baseline.js";
 import { reviewHistoricalWorkspace, reviewHistoryContext } from "./historical-workspace.js";
@@ -116,7 +117,7 @@ async function validateWorkspaceUnmeasured(input, options) {
       if (cause.code !== "FILEGRC_VERSION_DRIFT") throw cause;
       diagnostics.push(error("snapshot-runtime-adoption-required", "package-lock.json", cause.message));
     }
-    if (version && !["0.21.x", "0.22.x", "0.23.x"].includes(runtimeCompatibilityLine(version))) diagnostics.push(error("snapshot-runtime-adoption-required", "package-lock.json", "Review-date snapshots and explicit period duties require adoption of FileGRC 0.21, 0.22 or 0.23 before saving source records. Upgrade and verify every hosted reader first."));
+    if (version && !["0.21.x", "0.22.x", "0.23.x", "0.24.x"].includes(runtimeCompatibilityLine(version))) diagnostics.push(error("snapshot-runtime-adoption-required", "package-lock.json", "Review-date snapshots and explicit period duties require adoption of FileGRC 0.21, 0.22, 0.23 or 0.24 before saving source records. Upgrade and verify every hosted reader first."));
   }
   let reconciliation = null;
   const { byId } = indexResources(loaded.resources);
@@ -151,6 +152,9 @@ async function validateWorkspaceUnmeasured(input, options) {
 
   for (const entry of loaded.entries) {
     const { record } = entry;
+    if (record.type === "approval-change-assessment") {
+      diagnostics.push(...approvalChangeAssessmentIssues(loaded, record, { includeStale: false }).map(item => ({ ...item, path: `data/${entry.relativePath}` })));
+    }
     if (record.type === "control-coverage-review") {
       diagnostics.push(...(await controlCoverageReviewIssues(loaded, record, { includeStale: false })).map((item) => ({ ...item, path: `data/${entry.relativePath}` })));
     }

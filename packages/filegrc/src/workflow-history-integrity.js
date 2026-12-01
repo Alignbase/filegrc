@@ -21,6 +21,7 @@ const FINAL_STATUSES = new Map([
   ["reconciliation-dismissal", new Set([undefined])],
   ["nonmaterial-amendment", new Set([undefined])],
   ["collection-review", new Set(["active", "retired"])],
+  ["approval-change-assessment", new Set(["active", "retired"])],
   ["control-coverage-review", new Set(["active", "retired"])],
   ["obligation-rule", new Set(["active", "retired", "withdrawn"])],
   ["obligation-occurrence", new Set(["reconciled", "superseded"])],
@@ -810,7 +811,7 @@ function permittedFinalizedTransition(previous, current) {
   if (previous.type !== current.type || previous.id !== current.id) return false;
   let allowed = [];
   if (previous.type === "collection-review" && previous.status === "active" && current.status === "retired") allowed = ["status", "statusTransition"];
-  if (previous.type === "control-coverage-review" && previous.status === "active" && current.status === "retired") allowed = ["status", "statusTransition"];
+  if (["control-coverage-review", "approval-change-assessment"].includes(previous.type) && previous.status === "active" && current.status === "retired") allowed = ["status", "statusTransition"];
   if (previous.type === "obligation-rule" && previous.status === "active" && current.status === "retired") allowed = ["status", "retiredOn"];
   if (previous.type === "obligation-occurrence" && previous.status === "reconciled" && current.status === "superseded") allowed = ["status"];
   if (previous.type === "audit-population" && ["reconciled", "not-applicable"].includes(previous.status) && current.status === "superseded") allowed = ["status"];

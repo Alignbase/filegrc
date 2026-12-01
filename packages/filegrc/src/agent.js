@@ -92,6 +92,10 @@ export function buildAgentGuide(loaded, type, options = {}) {
       correction: "npx filegrc correct-obligation-rule RULE_ID --scaffold --json",
       historical: "Preserve old approvals, dates and frozen member dispositions. A correction requires actual current authorization and retained committed occurrence rows; it does not approve shared schedule oversight."
     } } : {}),
+    ...(["collection-review", "approval-change-assessment", "obligation-rule"].includes(type) && loaded.model.resources["approval-change-assessment"] ? { approvalChangeAssessment: {
+      minimumReader: "0.24.0", scaffold: "npx filegrc assess-approval-change ORIGINAL_REVIEW_ID --scaffold --json",
+      instruction: "Commit the supported reader adoption and actual source changes first. A dated owner assessment binds each affected decision separately to the original unchanged independent approval. The schedule-timing adapter proves the retained duty, owners, scope, frequency, proof, entire authorized successor chain and shortened unrecorded initial window. Preview constraints before saving. Unsupported or other changed decisions retain their independent review requirement. This never rewrites approval dates, original rationale or scope revision."
+    } } : {}),
     ...(fields.periodImpactReview ? { periodImpactReview: { scaffold: "npx filegrc review-period-impact RESOURCE_ID --scaffold --json", instruction: "Adopt a declared and locked FileGRC 0.21.6 or newer reader first. Bind the actual effective date, reviewers and impact/continuity conclusion to the current facts and all companion procedures. Reuse prior review facts. This does not replace approval, source coverage, Policy Events or Evidence verification." } } : {}),
     ...(type === "obligation-rule" && fields.cutoverDecision?.values?.includes("replace-initial-window") ? { initialWindowReplacement: {
       minimumReader: "0.23.0", scaffold: "npx filegrc activate-obligation-rule PROPOSED_SUCCESSOR_ID --scaffold --json",

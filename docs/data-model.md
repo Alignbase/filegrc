@@ -1738,6 +1738,43 @@ Record Markdown: available when needed as an implicit companion file.
 | `predecessorRevisions` | object (`string-map`) | No | Exact historical predecessor/procedure commits |
 | `replacementEvidenceIds` | array of id | Conditional | Actual replacement operation baseline proof References: `evidence` Required when `status` is `active` and `conclusion` is `predecessor-covered`. |
 
+#### `approval-change-assessment`
+
+A dated owner assessment that exact changes remain within an existing independent decision. Automated decision-specific constraints preserve the original approval; unsupported changes require independent review.
+
+Instructions: A dated owner assessment that exact changes remain within an existing independent decision. Automated decision-specific constraints preserve the original approval; unsupported changes require independent review.
+
+Policy basis: Existing resource ownership or scoped Policy Owner authority governs operating choices. This assessment does not delegate authority, approve changed content, rewrite an independent review, or waive duties.
+
+Timing: Use assess-approval-change to scaffold, preview conformance and save after committing the source changes. Adopt FileGRC 0.24.0 and upgrade all readers first. Preserve finalized assessments and record dated successors for corrections.
+
+When reviewing:
+
+- Review the original independent decision and exact changed source chain.
+- Confirm owner authority, actual dates, unchanged duty, scope, cadence, proof and preserved work.
+- Changes outside supported constraints retain their independent review requirement.
+
+Path: `data/approval-change-assessments/<id>.json`
+
+Record Markdown: available when needed as an implicit companion file.
+
+| Field | Type | Required | Notes |
+| --- | --- | --- | --- |
+| `status` | enum | Yes | Values: `planned`, `active`, `retired` |
+| `assessmentKind` | enum | Yes | Values: `schedule-timing` |
+| `approvalId` | id | Yes | References: `collection-review` |
+| `approvalRevision` | string | Yes |  |
+| `programId` | id | Yes | References: `program` |
+| `resourceIds` | array of id | Yes | References: `obligation` |
+| `decisionRevisions` | object (`string-map`) | Yes |  |
+| `sourceCommit` | string | Yes |  |
+| `reviewedByIds` | array of id | Yes | References: `person` |
+| `reviewedOn` | date | Yes |  |
+| `effectiveOn` | date | Yes |  |
+| `rationale` | string | Yes |  |
+| `supersedesId` | id | No | References: `approval-change-assessment` |
+| `statusTransition` | object (`status-transition`) | Conditional | Required when `status` is `retired`. Allowed when `status` is `retired`. |
+
 ### Risk
 
 #### `exception`

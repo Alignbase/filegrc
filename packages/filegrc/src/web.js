@@ -1341,6 +1341,7 @@ function collectionReviewPanel(type, force = false) {
   const needsFirstRecord = collectionNeedsFirstRecord(type);
   const reviewerNames = (assessment.review?.reviewedByIds || [])
     .map((id) => state.resources.find(({ record }) => record.id === id)?.record.title || id);
+  const ownerAssessmentSummary = (assessment.approvalChangeAssessments || []).map(item => '<div class="approval-owner-summary"><p class="kicker">Owner change assessment</p><p>Reviewed ' + esc(formatCalendarDate(item.assessment.reviewedOn)) + " by " + item.assessment.reviewedByIds.map(id => esc(referenceTitle(id))).join(", ") + ". " + esc(item.assessment.rationale) + ' <a href="#/resource/approval-change-assessment/' + encodeURIComponent(item.assessment.id) + '">View assessment</a>. Original independent approval remains dated ' + esc(formatCalendarDate(item.originalReviewedOn)) + ".</p></div>").join("");
   const reviewNote = assessment.review?.rationale
     ? " Note: " + esc(assessment.review.rationale)
     : "";
@@ -1357,6 +1358,8 @@ function collectionReviewPanel(type, force = false) {
     : needsFirstRecord
       ? '<a class="button primary" href="#/resources/' + encodeURIComponent(type) + '?new=1">Add first ' + esc(state.model.resources[type].title.toLowerCase()) + '</a>'
       : '<button class="button ' + (current ? "" : "primary") + '" type="button" data-review-collection="' + esc(type) + '">' + (current ? scheduleReview ? "Approve a new revision" : "Review again" : scheduleReview ? "Review and approve schedule" : "Review and confirm") + '</button>';
+  const assessmentAction = !state.readOnly && !current && type === "obligation" && assessment.review?.status === "active" && state.model.resources["approval-change-assessment"]
+    ? '<a class="button" href="#/resource/collection-review/' + encodeURIComponent(assessment.review.id) + '">Assess owner schedule change</a>' : "";
   const status = reviewBlocker ? "Not ready" : current ? "Reviewed" : needsFirstRecord ? "Records required" : assessment.status === "stale" ? "Stale" : "Review required";
   const proposalSummary = !current && assessment.recordProposals?.length
     ? '<p class="collection-review-proposal-summary"><strong>' + assessment.recordProposals.filter(({ complete }) => complete).length + ' of ' + assessment.recordProposals.length + ' record proposals complete.</strong> The collection review follows every proposal.</p>'
@@ -1369,7 +1372,7 @@ function collectionReviewPanel(type, force = false) {
     ? collectionReviewChangesHtml(assessment.changesSinceReview)
     : "";
   return '<section class="collection-review-panel panel ' + (current ? "current" : "required") + '">' + summary +
-    changes + (current ? "" : '<div class="collection-review-foot">' + reviewSummary + action + '</div>') + '</section>';
+    ownerAssessmentSummary + assessmentAction + changes + (current ? "" : '<div class="collection-review-foot">' + reviewSummary + action + '</div>') + '</section>';
 }
 
 function retentionScheduleApprovalBlocker() {
@@ -3829,7 +3832,7 @@ function renderDetail(main, type, id, params = new URLSearchParams()) {
   if (entry.historyLoaded === false) loadResourceHistory(type, id);
   const fields = { ...state.model.commonFields, ...definition.fields };
   const withdrawnRuleLocked = type === "obligation-rule" && entry.record.status === "withdrawn";
-  const recordLocked = withdrawnRuleLocked || type === "control-coverage-review" && ["active", "retired"].includes(entry.record.status);
+  const recordLocked = withdrawnRuleLocked || ["control-coverage-review", "approval-change-assessment"].includes(type) && ["active", "retired"].includes(entry.record.status);
   const recordContent = recordContentDefinition(type);
   const narrative = recordNarrative(entry.record, fields);
   const narrativeNames = new Set(narrative.map(([name]) => name));
@@ -3896,6 +3899,8 @@ function renderDetail(main, type, id, params = new URLSearchParams()) {
   const amendmentAllowed = !state.readOnly && amendmentTarget && Object.values(state.model.nonmaterialAmendments || {}).some((rule) => rule.resourceTypes.includes(amendmentTarget.record.type))
     && (type !== "reporting-route-set" || ["approved", "proposed"].includes(entry.record.status));
   const retentionApplicationAction = !state.readOnly && type === "retention-schedule-item" && entry.record.status === "active" && state.model.resources["retention-application"] ? '<button class="button" type="button" data-apply-retention-rule>Apply approved rule</button>' : "";
+  const approvalChangeAction = !state.readOnly && type === "collection-review" && entry.record.resourceType === "obligation" && entry.record.status === "active" && state.model.resources["approval-change-assessment"]
+    ? '<button class="button" type="button" data-assess-approval-change>Assess owner schedule change</button>' : "";
   const coverageReviewAction = !state.readOnly && ["control", "control-coverage-review"].includes(type) && state.model.resources["control-coverage-review"]
     ? '<button class="button" type="button" data-review-control-coverage>' + (type === "control" ? "Review historical coverage" : "Record coverage correction") + '</button>' : "";
   const periodImpactAction = !state.readOnly && (entry.workflow?.findings || state.workflow?.findings)?.some(finding => finding.key === "period.change." + type + "." + entry.record.id && finding.state === "ready")
@@ -3938,9 +3943,15 @@ function renderDetail(main, type, id, params = new URLSearchParams()) {
     ? '<a class="button" href="#/resources/' + encodeURIComponent(type) + '?review=1">' + (applicabilityStatus === "stale" ? "Reconfirm" : "Review") + ' applicability</a>'
     : "";
   const recordMenu = '<details class="record-overflow"><summary aria-label="More record actions" title="More record actions"><svg viewBox="0 0 18 4" aria-hidden="true"><circle cx="2" cy="2" r="2"></circle><circle cx="9" cy="2" r="2"></circle><circle cx="16" cy="2" r="2"></circle></svg></summary><div class="record-overflow-menu" aria-label="Record actions"><button type="button" data-record-modal="info">Record info</button><button type="button" data-record-modal="connections">Connections</button><button type="button" data-record-modal="history"' + (entry.historyLoaded === false ? ' disabled' : '') + '>File history' + (entry.historyLoaded === false ? ' (loading)' : '') + '</button>' + (mayDelete ? '<div class="record-overflow-separator"></div><button class="danger-text" type="button" data-delete-resource>Delete record</button>' : '') + '</div></details>';
-  main.innerHTML = '<div class="page"><div class="detail-head"><div><div class="breadcrumbs header-breadcrumbs"><a href="' + collectionHref + '">' + esc(collectionLabel) + '</a><span>/</span><span>' + esc(entry.record.title) + '</span></div><h2>' + esc(titleCase(entry.nonmaterialView?.record.title || entry.record.title)) + '</h2></div><div class="actions">' + reportingRouteSetActions + periodImpactAction + ruleActivationAction + ruleWithdrawalAction + ruleCorrectionAction + amendmentAction + retentionApplicationAction + coverageReviewAction + auditCycleAction + auditPopulationCorrectionAction + (type === "audit" ? '<a class="button primary" href="#/audit-packet?auditId=' + encodeURIComponent(entry.record.id) + '">Audit Evidence &amp; Packet</a>' : "") + governanceActions + lifecycleActions + issueActions + applicabilityAction + addRecordContentAction + (!state.readOnly && !routeSetLocked && !recordLocked ? '<button class="button" id="edit-resource">Edit</button>' : "") + recordMenu + '</div></div>' + amendmentPanel + periodImpactPanel + ruleWithdrawalPanel + '<div class="detail-grid ' + (hasRecordBody ? "" : "detail-grid-structured") + (type === "control" ? " detail-control" : "") + '">' + detailMain + supportPanels + (hasStructuredMetadata ? recordFieldsPanel : "") + '</div></div>';
+  main.innerHTML = '<div class="page"><div class="detail-head"><div><div class="breadcrumbs header-breadcrumbs"><a href="' + collectionHref + '">' + esc(collectionLabel) + '</a><span>/</span><span>' + esc(entry.record.title) + '</span></div><h2>' + esc(titleCase(entry.nonmaterialView?.record.title || entry.record.title)) + '</h2></div><div class="actions">' + reportingRouteSetActions + periodImpactAction + ruleActivationAction + ruleWithdrawalAction + ruleCorrectionAction + amendmentAction + retentionApplicationAction + coverageReviewAction + approvalChangeAction + auditCycleAction + auditPopulationCorrectionAction + (type === "audit" ? '<a class="button primary" href="#/audit-packet?auditId=' + encodeURIComponent(entry.record.id) + '">Audit Evidence &amp; Packet</a>' : "") + governanceActions + lifecycleActions + issueActions + applicabilityAction + addRecordContentAction + (!state.readOnly && !routeSetLocked && !recordLocked ? '<button class="button" id="edit-resource">Edit</button>' : "") + recordMenu + '</div></div>' + amendmentPanel + periodImpactPanel + ruleWithdrawalPanel + '<div class="detail-grid ' + (hasRecordBody ? "" : "detail-grid-structured") + (type === "control" ? " detail-control" : "") + '">' + detailMain + supportPanels + (hasStructuredMetadata ? recordFieldsPanel : "") + '</div></div>';
   main.querySelectorAll("[data-completion-requirements]").forEach((button) => button.addEventListener("click", () => openCompletionRequirementsDialog(button.dataset.completionRequirements)));
   main.querySelector("[data-review-period-impact]")?.addEventListener("click", () => openPeriodImpactReview(entry.record.id));
+  main.querySelector("[data-assess-approval-change]")?.addEventListener("click", async () => {
+    try {
+      const scaffold = await fetchJson("/api/approval-change-assessments/scaffold", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ approvalId: entry.record.id }) });
+      openEditor("approval-change-assessment", null, { seed: scaffold.record, approvalChangeAssessment: true, saveLabel: "Preview owner assessment", description: scaffold.instructions });
+    } catch (error) { showError(error.message); }
+  });
   main.querySelector("[data-review-control-coverage]")?.addEventListener("click", async () => {
     try {
       const scaffold = await fetchJson("/api/control-coverage-reviews/scaffold", { method: "POST", headers: { "content-type": "application/json" },
@@ -5526,6 +5537,7 @@ function approvedRetentionRulePanel(rule) {
 }
 
 function openEditor(type, entry = null, options = {}) {
+  if (type === "approval-change-assessment" && !entry) options.approvalChangeAssessment = true;
   if (type === "control-coverage-review" && !entry) options.controlCoverageReview = true;
   const definition = state.model.resources[type];
   const fields = { ...state.model.commonFields, ...definition.fields };
@@ -5546,6 +5558,7 @@ function openEditor(type, entry = null, options = {}) {
   const hiddenFields = type === "retention-schedule-item" && modelSupports("retention-schedule-approval")
     ? new Set(["approvedByIds", "approvedOn"])
     : type === "retention-application" ? new Set(["ruleRevision", "approvalRevision", "approvalCommit", "reviewedScopeRevisions", ...(options.retentionApplication ? ["ruleId", "approvalId"] : [])])
+    : type === "approval-change-assessment" ? new Set(["approvalRevision", "decisionRevisions", "sourceCommit"])
     : type === "control-coverage-review" ? new Set(["sourceCommit", "sourceRevisions", "proofRevisions"]) : new Set();
   const activeOneOf = new Set(oneOfGroups
     .filter((group) => !group.when || conditionMatches(record, group.when))
@@ -5638,6 +5651,16 @@ function openEditor(type, entry = null, options = {}) {
         ? JSON.parse(dialog.querySelector(".advanced-editor textarea").value)
         : readGuidedRecord(dialog, record, fields);
       if (!advanced && options.occurrenceReview) applyOccurrenceMemberReview(dialog, updated, record);
+      if (options.approvalChangeAssessment) {
+        const preview = await fetchJson("/api/approval-change-assessments/preview", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ record: updated }) });
+        if (!preview.conforming) throw new Error(preview.issues.map(issue => referenceTitle(issue.resourceId) + ": " + issue.message).join(" "));
+        const original = preview.originalIndependentApproval;
+        const confirmed = await confirmAction({ kicker: "Existing independent decision", title: "Confirm owner change conformance", confirmLabel: "Record owner assessment",
+          message: "Original independent review: " + original.reviewedOn + " by " + original.reviewedByIds.map(referenceTitle).join(", ") + ". " + original.rationale + " "
+            + preview.decisions.map(decision => "Original decision for " + referenceTitle(decision.resourceId) + ": " + decision.originalIndependentDecision.rationale + ". Current owner rule: " + referenceTitle(decision.currentOwnerRuleId) + ". Checks: " + decision.constraints.map(humanize).join(", ") + ".").join(" ")
+            + " Owner assessment: " + updated.reviewedOn + " by " + updated.reviewedByIds.map(referenceTitle).join(", ") + ". " + updated.rationale + " The original independent approval and its dates remain unchanged." });
+        if (!confirmed) return;
+      }
       if (options.controlCoverageReview) {
         const previewResponse = await localFetch("/api/control-coverage-reviews/preview", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ record: updated }) });
         if (!previewResponse.ok) throw new Error(await responseMessage(previewResponse));
@@ -5672,7 +5695,7 @@ function openEditor(type, entry = null, options = {}) {
           content[path] = recordContentSource.value;
         }
       }
-      const url = options.controlCoverageReview ? "/api/control-coverage-reviews" : options.retentionApplication ? "/api/retention-applications" : options.occurrenceReconciliation
+      const url = options.approvalChangeAssessment ? "/api/approval-change-assessments" : options.controlCoverageReview ? "/api/control-coverage-reviews" : options.retentionApplication ? "/api/retention-applications" : options.occurrenceReconciliation
         ? "/api/obligation-occurrences"
         : options.auditPopulationCorrection
           ? "/api/audit-population-corrections"
@@ -7332,7 +7355,7 @@ html,body{height:100%;overflow:hidden}.shell{grid-template-columns:248px minmax(
 .workflow-findings>a:hover{border-color:var(--accent-light);box-shadow:0 3px 9px rgba(21,40,33,.05)}.workflow-findings>a:focus-visible{outline:2px solid var(--focus);outline-offset:2px}.stage-page-card-head{align-items:flex-start}.stage-page-completion-state{flex:0 0 auto;max-width:150px;padding:5px 8px;border-radius:99px;background:#f7e9cf;color:#855717;font-size:9.6px;font-weight:750;line-height:1.25;text-align:right}.stage-page-completion-state.complete{background:#ddefe5;color:#176143}.obligation-card.workflow-target{outline:2px solid var(--focus);outline-offset:3px}.obligation-card-foot{flex-wrap:wrap}.obligation-card-foot .obligation-links{flex:1 1 120px}
 .schedule-decisions{display:grid;gap:14px;margin:18px 0}.schedule-decisions fieldset{display:grid;gap:10px;padding:14px;border:1px solid var(--line);border-radius:8px}.schedule-decisions .schedule-confirmation{display:flex;align-items:flex-start;gap:8px;font-size:13px}.schedule-decisions .schedule-confirmation input[type="checkbox"]{width:16px;height:16px;min-height:0;flex:none;margin-top:2px}.schedule-unchanged{display:grid;gap:10px}.schedule-decisions legend{font-weight:700;font-size:13px}.schedule-decisions label{display:grid;gap:5px}.schedule-decisions select,.schedule-decisions textarea{width:100%}.schedule-decisions p{font-size:11px;color:var(--muted);margin:0}.collection-review-panel.current details{margin-top:8px}.collection-review-detail-content{margin-top:10px}.collection-review-complete-summary{display:flex;align-items:baseline;gap:10px}.collection-review-complete-summary>.kicker{margin:0;white-space:nowrap}.collection-review-panel.current .collection-review-foot{justify-content:flex-end;margin-top:8px}
 .collection-review-change-list{margin:14px 0;padding:12px 14px;border:1px solid var(--line);border-radius:7px;background:var(--surface-soft)}.collection-review-change-list>strong{font-size:11px}.collection-review-change-list p{margin:7px 0 0;color:var(--muted);font-size:11px;line-height:1.5}.collection-review-change-list ul{max-height:180px;overflow:auto;margin:9px 0 0;padding-left:20px;font-size:11px;line-height:1.55}.collection-review-change-list li+li{margin-top:5px}.collection-review-change-list li span{color:var(--muted)}
-.collection-review-current-row{display:flex;align-items:center;gap:10px;flex-wrap:wrap}.collection-review-panel.current .collection-review-details{flex:0 0 auto;margin:0;padding:0;border:0;background:transparent}.collection-review-panel.current .collection-review-details>summary{color:var(--accent);white-space:nowrap}.collection-review-panel.current .collection-review-details[open]{flex-basis:100%;order:3;padding:10px 12px;border:1px solid var(--line);border-radius:7px;background:var(--surface-soft)}.collection-review-panel.current .collection-review-details[open]>summary{margin-bottom:10px}.collection-review-panel.current .collection-review-details[open] .collection-review-detail-content{margin-top:0}.collection-review-panel.current .button{margin-left:auto}
+.approval-owner-summary{margin-top:14px;padding-top:12px;border-top:1px solid var(--line)}.approval-owner-summary>p{margin:4px 0;font-size:12px;line-height:1.6}.approval-owner-summary>.kicker{font-size:10px}.collection-review-current-row{display:flex;align-items:center;gap:10px;flex-wrap:wrap}.collection-review-panel.current .collection-review-details{flex:0 0 auto;margin:0;padding:0;border:0;background:transparent}.collection-review-panel.current .collection-review-details>summary{color:var(--accent);white-space:nowrap}.collection-review-panel.current .collection-review-details[open]{flex-basis:100%;order:3;padding:10px 12px;border:1px solid var(--line);border-radius:7px;background:var(--surface-soft)}.collection-review-panel.current .collection-review-details[open]>summary{margin-bottom:10px}.collection-review-panel.current .collection-review-details[open] .collection-review-detail-content{margin-top:0}.collection-review-panel.current .button{margin-left:auto}
 @media(max-width:520px){.collection-review-complete-summary{flex:1 1 180px;min-width:0;flex-wrap:wrap}.collection-review-complete-summary .collection-review-result{min-width:0;flex-wrap:wrap}.collection-review-complete-summary .collection-review-result span{overflow-wrap:anywhere}.collection-review-panel.current .button{margin-left:0}}
 @media(max-width:520px){.stage-page-card-head{align-items:stretch;flex-direction:column;gap:10px}.stage-page-card-actions{justify-content:space-between}}
 .evidence-attachments .panel-head{align-items:flex-start}.evidence-attachments .panel-head h3{margin:0}.evidence-attachments .panel-head p{margin:4px 0 0;color:var(--muted);font-size:10px}.evidence-attachments ul{list-style:none;margin:0;padding:0}.evidence-attachments li{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:9px 0;border-top:1px solid var(--line)}.evidence-attachments li:first-child{border-top:0}.evidence-attachments strong,.evidence-attachments small{display:block}.evidence-attachments strong{font-size:11px}.evidence-attachments small{margin-top:2px;color:var(--muted);font-size:9px;overflow-wrap:anywhere}.evidence-attachments .attachment-empty{display:block;color:var(--muted);font-size:10px;line-height:1.45}.danger-text{color:var(--red)}

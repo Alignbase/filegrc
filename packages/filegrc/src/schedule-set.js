@@ -1,3 +1,5 @@
+import { assessedApprovalProjection } from "./approval-change-assessment.js";
+import { reviewHistoryContext, reviewHistoricalWorkspace } from "./historical-workspace.js";
 import { isDeepStrictEqual } from "node:util";
 import { parseCalendarDate } from "./recurrence.js";
 import { resourceIndex } from "./resource-index.js";
@@ -123,6 +125,10 @@ export function scheduleReviewerConflicts(loaded, program) {
 }
 
 export function scheduleSetIssues(loaded, program, review, options = {}) {
+  if (review?.scopeRevision && loaded.root && loaded.resources.some(record => record.type === "approval-change-assessment" && record.approvalId === review.id)) {
+    const historical = reviewHistoricalWorkspace(reviewHistoryContext(loaded.root, loaded), review.scopeRevision);
+    if (historical) loaded = assessedApprovalProjection(loaded, historical, review).loaded;
+  }
   if (!modelSupports(loaded.model, "schedule-set-review")) return [];
   if (!review) return [{ code: "schedule-set-approval-required", resourceId: program?.id, message: "Review and independently approve the complete Program schedule set before activation." }];
   const obligations = scheduleSetRecords(loaded, program);

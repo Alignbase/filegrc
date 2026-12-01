@@ -1,3 +1,4 @@
+import { assessedApprovalProjection } from "./approval-change-assessment.js";
 import { governedMarkdownSource } from "./governed-content-baseline.js";
 import { scheduleSetWithoutExcludedWithdrawals } from "./schedule-set.js";
 import { resourceIndex } from "./resource-index.js";
@@ -76,7 +77,7 @@ export function collectionReviewDecisionMatches(loaded, resourceType, review, re
     })) return false;
     // Preserve exact historical approval binding, then compare current schedule
     // design without incidental approval-date changes on governed content.
-    const currentDesign = scheduleSetWithoutExcludedWithdrawals(loaded, historical, review);
+    const currentDesign = scheduleSetWithoutExcludedWithdrawals(assessedApprovalProjection(loaded, historical, review).loaded, historical, review);
     return revisionsMatch("collection", collectionRevision(currentDesign, "obligation", options),
       collectionRevision(historical, "obligation", { program, historicalCommit: review.scopeRevision }));
   }

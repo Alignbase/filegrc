@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 export const REVISION_SCHEME_VERSION = 1;
 
 export const CALCULATED_REVISION_FIELDS = new Set([
+  "approvalRevision",
   "collectionRevision",
   "collectionReviewRevision",
   "reportingRouteRevision",
@@ -10,6 +11,7 @@ export const CALCULATED_REVISION_FIELDS = new Set([
 ]);
 
 export const CALCULATED_REVISION_MAP_FIELDS = new Set([
+  "decisionRevisions",
   "approvedContentRevisions",
   "activatedContentRevisions",
   "effectiveContentRevisions",

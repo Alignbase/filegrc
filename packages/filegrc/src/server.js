@@ -1,3 +1,4 @@
+import { scaffoldApprovalChangeAssessment, previewApprovalChangeAssessment, recordApprovalChangeAssessment } from "./approval-change-assessment.js";
 import { exportDocumentPdf } from "./document-pdf.js";
 import { scaffoldPeriodImpactReview, previewPeriodImpactReview, recordPeriodImpactReview } from "./period-impact.js";
 import { scaffoldControlCoverageReview, saveControlCoverageReview } from "./control-coverage.js";
@@ -402,6 +403,18 @@ export function createFilegrcServer(input = process.cwd(), options = {}) {
       if (request.method === "POST" && url.pathname === "/api/retention-applications/scaffold") {
         const payload = await readJson(request);
         return json(response, 200, await scaffoldRetentionApplication(input, payload.ruleId));
+      }
+      if (request.method === "POST" && url.pathname === "/api/approval-change-assessments/scaffold") {
+        return json(response, 200, await scaffoldApprovalChangeAssessment(input, await readJson(request)));
+      }
+      if (request.method === "POST" && url.pathname === "/api/approval-change-assessments/preview") {
+        return json(response, 200, await previewApprovalChangeAssessment(input, await readJson(request)));
+      }
+      if (request.method === "POST" && url.pathname === "/api/approval-change-assessments") {
+        const payload = await readJson(request);
+        return json(response, 201, await browserMutation(input, requestOptions, {
+          message: () => `Record owner approval-change assessment: ${payload.record?.title}`
+        }, () => recordApprovalChangeAssessment(input, payload)));
       }
       if (request.method === "POST" && url.pathname === "/api/control-coverage-reviews/scaffold") {
         const payload = await readJson(request);
