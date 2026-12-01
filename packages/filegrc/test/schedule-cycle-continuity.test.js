@@ -140,3 +140,51 @@ test("a genuinely new quarterly duty starts at its own activation and receives n
   assert.deepEqual(reordered.map(({ key, dueWindowStart, dueWindowEnd, status }) => ({ key, dueWindowStart, dueWindowEnd, status })).sort((a,b) => a.key.localeCompare(b.key)),
     (await items(f)).map(({ key, dueWindowStart, dueWindowEnd, status }) => ({ key, dueWindowStart, dueWindowEnd, status })).sort((a,b) => a.key.localeCompare(b.key)));
 });
+
+
+test("making the default fixed anchor explicit cannot reopen a completed cycle", async (context) => {
+  const f = await fixture(context, { activationAnchor: false });
+  await addGovernedDependency(f, { successorRule: true, recurrenceOverride: { anchorMode: "fixed" } });
+  const work = (await items(f)).filter(({ obligationId }) => obligationId === f.obligation.id);
+  assert.equal(work.length, 1);
+  assert.equal(work[0].status, "complete");
+  assert.equal(work[0].ruleId, f.rule.id);
+  assert.equal(work[0].dueWindowStart, "2026-07-05");
+  assert.equal(work[0].dueWindowEnd, "2027-05-31");
+  assert.equal((await validateWorkspace(f.root)).ok, true);
+});
+
+test("a genuinely changed fixed calendar anchor receives no prior completion credit", async (context) => {
+  const f = await fixture(context, { activationAnchor: false });
+  const next = await addGovernedDependency(f, { successorRule: true, recurrenceOverride: { anchorMode: "fixed", anchorDate: "2026-10-01" } });
+  const work = await items(f, { asOf: "2026-10-02", through: "2026-10-02" });
+  const current = work.find(({ ruleId }) => ruleId === next.rule.id);
+  assert.ok(current);
+  assert.equal(current.dueWindowStart, "2026-10-01");
+  assert.notEqual(current.status, "complete");
+  assert.equal(current.completionResourceIds.includes(f.completion.id), false);
+});
+
+
+test("omitting the zero calendar start offset cannot reopen a completed cycle", async (context) => {
+  const f = await fixture(context);
+  await addGovernedDependency(f, { successorRule: true, windowOverride: { startsAfter: undefined } });
+  const work = (await items(f)).filter(({ obligationId }) => obligationId === f.obligation.id);
+  assert.equal(work.length, 1);
+  assert.equal(work[0].status, "complete");
+  assert.equal(work[0].ruleId, f.rule.id);
+  assert.equal(work[0].dueWindowStart, "2026-07-05");
+  assert.equal(work[0].dueWindowEnd, "2026-08-04");
+  assert.equal((await validateWorkspace(f.root)).ok, true);
+});
+
+test("a genuinely changed allowed window receives no prior completion credit", async (context) => {
+  const f = await fixture(context);
+  const next = await addGovernedDependency(f, { successorRule: true, windowOverride: { dueAfter: 15 } });
+  const current = (await items(f)).find(({ ruleId }) => ruleId === next.rule.id);
+  assert.ok(current);
+  assert.equal(current.dueWindowStart, "2026-09-01");
+  assert.equal(current.dueWindowEnd, "2026-09-16");
+  assert.notEqual(current.status, "complete");
+  assert.equal(current.completionResourceIds.includes(f.completion.id), false);
+});

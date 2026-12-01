@@ -98,3 +98,56 @@ test("a later snapshot correction preserves debt from an earlier keep-open caden
   const validation = await validateWorkspace(root);
   assert.equal(validation.ok, true, JSON.stringify(validation.diagnostics));
 });
+
+
+test("a cadence change preserves debt inherited through a compatible predecessor", async (context) => {
+  const root = await mkdtemp(join(tmpdir(), "filegrc-inherited-cadence-debt-"));
+  context.after(() => rm(root, { recursive: true, force: true }));
+  const f = await makeScheduleContinuityWorkspace(root, { complete: false });
+  const continuing = await addGovernedDependency(f, { successorRule: true });
+  const monthly = { ...continuing.rule, id: "obligation-rule-later-monthly-service-review", supersedesId: continuing.rule.id,
+    effectiveAt: "2026-10-01T00:00:00-05:00", recurrence: { ...continuing.rule.recurrence, unit: "month" } };
+  await writeJson(join(root, "data/obligation-rules", `${continuing.rule.id}.json`), { ...continuing.rule, status: "retired", retiredOn: "2026-10-01" });
+  await writeJson(join(root, "data/obligation-rules", `${monthly.id}.json`), monthly);
+  await writeJson(f.obligationPath, { ...continuing.obligation, activeRuleId: monthly.id, ruleIds: [...continuing.obligation.ruleIds, monthly.id] });
+  await commitWorkspaceFiles(root, "Adopt the later monthly cadence while retaining unfinished work");
+  const loaded = await loadWorkspace(root);
+  const items = planObligations(loaded.resources, { loaded, root, model: loaded.model, asOf: "2026-10-02", through: "2026-10-02", includeComplete: true }).calendarItems;
+  const debt = items.find(({ ruleId, dueWindowStart }) => ruleId === f.rule.id && dueWindowStart === "2026-07-05");
+  assert.ok(debt, "The default query must start from the predecessor's inherited operating origin");
+  assert.equal(debt.status, "overdue");
+  assert.equal(debt.dueWindowEnd, "2026-08-04");
+  assert.equal(debt.overdueOn, "2026-08-05");
+  assert.ok(items.some(({ ruleId, dueWindowStart, status }) => ruleId === monthly.id && dueWindowStart === "2026-10-01" && status !== "complete"));
+});
+
+for (const actions of ["M", "KM", "CMK", "KMC", "KKMKC"]) test(`compatible successor insertions preserve canonical predecessor debt (${actions})`, async (context) => {
+  const root = await mkdtemp(join(tmpdir(), "filegrc-calendar-chain-invariant-"));
+  context.after(() => rm(root, { recursive: true, force: true }));
+  const f = await makeScheduleContinuityWorkspace(root, { complete: false, activityType: "log-review",
+    selector: { resourceType: "system", membershipMode: "as-of", cutoff: "window-start" } });
+  await addGovernedDependency(f);
+  let prior = f.rule, obligation = f.obligation;
+  const beforeDates = ["2026-08-01", "2026-08-15"], afterDates = ["2026-11-01", "2026-11-15"];
+  let changed = false, before = 0, after = 0;
+  for (const [index, action] of [...actions].entries()) {
+    const on = action === "M" ? "2026-10-01" : changed ? afterDates[after++] : beforeDates[before++];
+    const next = { ...prior, id: `obligation-rule-invariant-successor-${index}`, status: "active", supersedesId: prior.id,
+      cutoverDecision: action === "C" ? "correct-open-window" : "keep-open-window", effectiveAt: `${on}T00:00:00-05:00` };
+    delete next.retiredOn;
+    if (action === "M") { next.recurrence = { ...prior.recurrence, unit: "month" }; changed = true; }
+    if (action === "C") { next.completionCoverage = "point-in-time"; next.selector = { ...prior.selector, cutoff: "review-date" }; }
+    await writeJson(join(root, "data/obligation-rules", `${prior.id}.json`), { ...prior, status: "retired", retiredOn: on });
+    await writeJson(join(root, "data/obligation-rules", `${next.id}.json`), next);
+    obligation = { ...obligation, activeRuleId: next.id, ruleIds: [...obligation.ruleIds, next.id] };
+    await writeJson(f.obligationPath, obligation);
+    await commitWorkspaceFiles(root, "Retain the reviewed successor chain and prior work");
+    prior = next;
+  }
+  const loaded = await loadWorkspace(root);
+  const items = planObligations(loaded.resources, { loaded, root, model: loaded.model, asOf: "2026-11-20", through: "2026-11-20", includeComplete: true }).calendarItems;
+  const original = items.filter(({ ruleId }) => ruleId === f.rule.id).map(({ dueWindowStart, dueWindowEnd, overdueOn, status, completionResourceIds }) => ({ dueWindowStart, dueWindowEnd, overdueOn, status, completionResourceIds }));
+  assert.deepEqual(original, [{ dueWindowStart: "2026-07-05", dueWindowEnd: "2026-08-04", overdueOn: "2026-08-05", status: "overdue", completionResourceIds: [] }]);
+  assert.ok(items.some(({ ruleId, dueWindowStart, status }) => ruleId !== f.rule.id && dueWindowStart >= "2026-10-01" && status !== "complete"), "The genuine monthly cadence remains separate and incomplete");
+  assert.equal((await validateWorkspace(root)).ok, true);
+});

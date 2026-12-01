@@ -487,9 +487,11 @@ function planObligationsUncached(resources, options) {
         // A requested period may start after cutover while the inherited
         // window still overlaps it. Seek from the last pre-cutover date,
         // then retain only windows overlapping the requested period.
+        const priorSchedule = obligationScheduleRecurrence(obligation, prior, byId, model, workspace?.timezone || "UTC", new Set(), asOf);
         const priorFrom = requestedFrom
           ? [requestedFrom, priorThrough].sort()[0]
-          : currentCalendarDate(prior.timezone || workspace?.timezone || "UTC", new Date(prior.effectiveAt));
+          : [priorSchedule.recurrence?.anchorDate, priorSchedule.activationDate].filter(Boolean).sort().at(-1)
+            || currentCalendarDate(prior.timezone || workspace?.timezone || "UTC", new Date(prior.effectiveAt));
         if (priorFrom <= priorThrough) {
           const inheritedRuleIds = new Set(calendarContinuityRules(obligation, prior, byId, workspace?.timezone || "UTC").map(({ id }) => id));
           const inherited = planObligationsUncached(resources, { ...options, asOf, now, from: priorFrom, through: priorThrough,
@@ -2338,9 +2340,11 @@ function calendarContinuityNotice(occurrence) {
 
 function sameCalendarClock(left, right, timezone) {
   const clock = (rule) => {
-    const recurrence = { ...rule.recurrence };
+    const recurrence = { ...rule.recurrence, anchorMode: rule.recurrence?.anchorMode ?? "fixed" };
     if (recurrence.anchorMode === "activation") delete recurrence.anchorDate;
-    return { recurrence, window: rule.window || null, timezone: rule.timezone || timezone };
+    // Omitted fixed mode and a zero start offset are defined calendar defaults.
+    const window = rule.window ? { ...rule.window, startsAfter: rule.window.startsAfter ?? 0 } : null;
+    return { recurrence, window, timezone: rule.timezone || timezone };
   };
   return isDeepStrictEqual(clock(left), clock(right));
 }

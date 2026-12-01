@@ -42,7 +42,7 @@ export async function makeScheduleContinuityWorkspace(root, { complete = true, a
   return { root, obligation, rule, completion, occurrence, obligationPath: oe.path, rulePath: re.path, policyId: pe.record.id, documentId: de.record.id };
 }
 
-export async function addGovernedDependency(f, { successorRule = false, changedCadence = false, reordered = false, expandScope = false } = {}) {
+export async function addGovernedDependency(f, { successorRule = false, changedCadence = false, reordered = false, expandScope = false, recurrenceOverride = null, windowOverride = null } = {}) {
   const loaded = await loadWorkspace(f.root), document = loaded.resources.find(({ id }) => id === f.documentId);
   const id = "document-additional-service-standard", body = "# Additional service standard\n\nReview authorization and scope changes before operating the added service.\n";
   const bindings = { [`documents/${id}.md`]: contentRevision(body) };
@@ -55,8 +55,8 @@ export async function addGovernedDependency(f, { successorRule = false, changedC
   await writeFile(join(f.root, "data/documents", `${id}.md`), body);
   let current = { ...f.obligation, ...(expandScope ? { scopeResourceIds: ["system-example", "asset-example"] } : {}) }, next = null;
   if (successorRule) {
-    const recurrence = changedCadence ? { ...f.rule.recurrence, unit: "month" } : { ...f.rule.recurrence };
-    next = { ...f.rule, id: "obligation-rule-service-review-successor", title: "Reviewed continuing service schedule", effectiveAt: "2026-09-01T00:00:00-05:00", approvedOn: "2026-08-20",
+    const recurrence = { ...f.rule.recurrence, ...(changedCadence ? { unit: "month" } : {}), ...recurrenceOverride };
+    next = { ...f.rule, ...(windowOverride ? { window: { ...f.rule.window, ...windowOverride } } : {}), id: "obligation-rule-service-review-successor", title: "Reviewed continuing service schedule", effectiveAt: "2026-09-01T00:00:00-05:00", approvedOn: "2026-08-20",
       supersedesId: f.rule.id, cutoverDecision: "keep-open-window", recurrence: reordered ? Object.fromEntries(Object.entries(recurrence).reverse()) : recurrence };
     await writeJson(f.rulePath, { ...f.rule, status: "retired", retiredOn: "2026-09-01" });
     await writeJson(join(f.root, "data/obligation-rules", `${next.id}.json`), next);
