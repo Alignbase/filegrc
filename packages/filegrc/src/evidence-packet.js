@@ -5,6 +5,7 @@ import { copyFile, mkdir, readFile, readdir, readlink, rm, writeFile } from "nod
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { modelSupports } from "../model/index.js";
 import { assessAuditPreparation } from "./audit-preparation.js";
+import { assessControlCoverage } from "./control-coverage.js";
 import {
   coverageContains,
   coverageEnd,
@@ -388,6 +389,11 @@ export async function prepareEvidencePacket(input, options = {}) {
     end,
     timezone: loaded.workspace.timezone
   });
+  for (const coverage of controlCoverage) {
+    if (records.some((record) => record.type === "control-coverage-review" && record.programId === program?.id && record.controlId === coverage.id)) {
+      coverage.temporalCoverage = await assessControlCoverage(loaded, byId.get(coverage.id), { programId: program.id, start, end, auditId: audit?.id });
+    }
+  }
   const filegrcRecords = datedRecords.filter((record) => (
     !NON_EVIDENCE_RECORD_TYPES.has(record.type)
     && controlIdsForRecord(byId.get(record.id), byId).size
@@ -1436,9 +1442,12 @@ function packetGaps({
     if (coverage.status !== "implemented") {
       gaps.push(gap("error", "control-not-implemented", `${coverage.code || coverage.title} is ${coverage.status}, not implemented.`, coverage.id));
     }
-    if (coverage.status === "implemented" && (!coverage.effectiveOn || coverage.effectiveOn > start)) {
-      gaps.push(gap("error", "control-not-effective-for-period", `${coverage.code || coverage.title} does not have an effective date on or before ${start}.`, coverage.id));
+    if (coverage.status === "implemented" && (coverage.temporalCoverage ? !coverage.temporalCoverage.complete : !coverage.effectiveOn || coverage.effectiveOn > start)) {
+      gaps.push(gap("error", "control-not-effective-for-period", coverage.temporalCoverage
+        ? `${coverage.code || coverage.title} does not have complete time-bound applicability and operating coverage for the selected interval.`
+        : `${coverage.code || coverage.title} does not have an effective date on or before ${start}.`, coverage.id));
     }
+    for (const issue of coverage.temporalCoverage?.issues || []) gaps.push(gap("error", issue.code, issue.message, issue.resourceId));
     if (!(coverage.systemIds || []).length && audit?.systemIds?.length) {
       gaps.push(gap("error", "control-missing-system-scope", `${coverage.code || coverage.title} is not linked to an in-scope system.`, coverage.id));
     } else if (audit?.systemIds?.length && !coverage.systemIds.some((id) => audit.systemIds.includes(id))) {

@@ -1,6 +1,7 @@
 import { exportDocumentPdf, writeDocumentPdf } from "./document-pdf.js";
 import { writeReviewPayload, summarizeCollectionReview } from "./collection-review-handoff.js";
 import { scaffoldPeriodImpactReview, previewPeriodImpactReview, recordPeriodImpactReview } from "./period-impact.js";
+import { scaffoldControlCoverageReview, saveControlCoverageReview } from "./control-coverage.js";
 import { scaffoldObligationRuleWithdrawal, previewObligationRuleWithdrawal, withdrawObligationRule } from "./obligation-rule-withdrawal.js";
 import { planWorkQueue, sourceDeadlineValidation } from "./work-queue.js";
 import { scaffoldObligationRuleCorrection, previewObligationRuleCorrection, correctObligationRule } from "./obligation-rule-correction.js";
@@ -1108,6 +1109,20 @@ export async function runCli(argv = process.argv.slice(2)) {
     else console.log(`Activated obligation-rule/${ruleId}`);
     return result;
   }
+  if (command === "review-control-coverage") {
+    const [controlId, file] = positionals;
+    if (!controlId) throw new Error("A Control ID is required.");
+    if (flags.scaffold) {
+      const result = await scaffoldControlCoverageReview(root, { controlId, programId: flags.program });
+      console.log(JSON.stringify(result, null, 2)); return result;
+    }
+    if (!file || !flags.preview && !flags.yes) throw new Error("Pass a coverage review payload and --preview or --yes. Save the exact preview record.");
+    const source = await readSetupPayload(file), payload = source.payload || source;
+    if (payload.record?.controlId !== controlId) throw new Error("The coverage review must name the requested Control.");
+    const result = flags.preview ? await saveControlCoverageReview(root, payload, { preview: true })
+      : await withWorkflowDelta(root, () => saveControlCoverageReview(root, payload));
+    console.log(JSON.stringify(result, null, 2)); return result;
+  }
   if (command === "review-period-impact") {
     const [resourceId, file] = positionals;
     if (!resourceId) throw new Error("A resource ID is required.");
@@ -1555,6 +1570,7 @@ Usage:
   filegrc create <mutation.json|-> [--json]
   filegrc complete <obligation-id> --scaffold --window-start YYYY-MM-DD [--program program-id] [--completed-on YYYY-MM-DD] [--population-as-of YYYY-MM-DD]
   filegrc complete <obligation-id> <completion-record.json|-> [--population-as-of YYYY-MM-DD] [--expected-revision hash] [--json]
+  filegrc review-control-coverage <control-id> [payload.json] [--scaffold | --preview | --yes] [--json]
   filegrc review-period-impact <resource-id> [payload.json] [--scaffold | --preview | --yes] [--json]
   filegrc withdraw-obligation-rule <rule-id> [payload.json] [--scaffold | --preview | --yes] [--json]
   filegrc correct-obligation-rule <rule-id> [payload.json] [--scaffold | --preview | --yes] [--json]
@@ -1923,6 +1939,7 @@ function agentOverview(model, connection) {
     create: "filegrc create <mutation.json>",
     complete: "filegrc complete <obligation-id> <completion-mutation.json>",
     reviewPeriodImpact: "filegrc review-period-impact <resource-id> [--scaffold | <review.json|-> --preview | <review.json|-> --yes] --json",
+    reviewControlCoverage: "filegrc review-control-coverage <control-id> [--scaffold | <review.json|-> --preview | <review.json|-> --yes] --program PROGRAM_ID --json",
     withdrawObligationRule: "filegrc withdraw-obligation-rule <rule-id> [--scaffold | <withdrawal.json|-> --preview | <withdrawal.json|-> --yes] --json",
     correctObligationRule: "filegrc correct-obligation-rule <rule-id> [--scaffold | <correction.json|-> --preview | <correction.json|-> --yes] --json",
     reconcileObligation: "filegrc reconcile-obligation <obligation-id> --scaffold --window-start <date>",

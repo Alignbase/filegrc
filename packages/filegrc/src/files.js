@@ -686,6 +686,9 @@ function assertImmutableWorkflowRecord(existing, next, options = {}, loaded = nu
   const preservesExisting = (allowed = []) => [...new Set([...Object.keys(existing), ...Object.keys(next)])].every((key) => (
     allowed.includes(key) || JSON.stringify(next[key]) === JSON.stringify(existing[key])
   ));
+  if (existing.type === "control-coverage-review" && existing.status !== "planned" && (!preservesExisting(existing.status === "retired" ? [] : ["status", "statusTransition"])
+    || ![existing.status, "retired"].includes(next.status)
+    || existing.status === "retired" && next.status !== "retired")) throw new Error("Preserve the committed temporal coverage decision. Retire it or record a dated successor correction.");
   if (existing.type === "retention-application" && (!preservesExisting(existing.status === "retired" ? [] : ["status", "statusTransition"]) || existing.status === "retired" && next.status !== "retired")) {
     throw new Error("Preserve the applicability decision. Retire it and record a new owner review.");
   }
@@ -1003,6 +1006,7 @@ async function deleteResourceUnlocked(input, type, id, options) {
   const record = JSON.parse(source);
   if (
     ["reconciliation-dismissal", "nonmaterial-amendment", "retention-application"].includes(record.type)
+    || record.type === "control-coverage-review" && record.status !== "planned"
     || (record.type === "obligation-occurrence" && ["reconciled", "superseded"].includes(record.status))
     || (record.type === "audit-population" && ["reconciled", "not-applicable", "superseded"].includes(record.status))
     || (record.type === "obligation-event" && ["complete", "canceled"].includes(record.status))

@@ -95,6 +95,10 @@ export function buildAgentGuide(loaded, type, options = {}) {
     ...(fields.periodImpactReview ? { periodImpactReview: { scaffold: "npx filegrc review-period-impact RESOURCE_ID --scaffold --json", instruction: "Adopt a declared and locked FileGRC 0.21.6 or newer reader first. Bind the actual effective date, reviewers and impact/continuity conclusion to the current facts and all companion procedures. Reuse prior review facts. This does not replace approval, source coverage, Policy Events or Evidence verification." } } : {}),
     ...(type === "obligation-rule" && fields.status.values.includes("withdrawn") ? { withdrawal: "npx filegrc withdraw-obligation-rule RULE_ID --scaffold --json" } : {}),
     ...(type === "retention-schedule-item" && loaded.model.resources["retention-application"] ? { applyApprovedRule: "npx filegrc apply-retention-rule RULE_ID --scaffold" } : {}),
+    ...(["control", "control-coverage-review"].includes(type) && loaded.model.resources["control-coverage-review"] ? { temporalCoverage: {
+      scaffold: "npx filegrc review-control-coverage CONTROL_ID --scaffold --json",
+      instruction: "Optional v13 coverage decisions require a declared and locked FileGRC 0.22.0 or newer reader, including hosted readers. Review a closed interval with actual duty scope, source-effective dates, fixed proof and limitations. Preview then save the exact bound record. Legacy coverage checks remain unchanged without a decision; management decisions do not establish auditor testing or change engagement scope."
+    } } : {}),
     nonmaterialAmendments: Object.fromEntries(Object.entries(loaded.model.nonmaterialAmendments || {}).filter(([, rule]) => rule.resourceTypes.includes(type))),
     ...(options.preparationChecks ? { preparationChecks: options.preparationChecks } : {}),
     title: definition.title,

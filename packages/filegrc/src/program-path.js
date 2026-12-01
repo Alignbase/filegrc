@@ -423,6 +423,7 @@ function agentCommand(command) {
 
 export function resourceProgramContext(type, model) {
   if (type === "retention-application" && model?.resources?.[type]) return resourceProgramContext("retention-schedule-item", model);
+  if (type === "control-coverage-review" && model?.resources?.[type]) return resourceProgramContext("control-activity", model);
   const stage = programPathForModel(model).find((candidate) => (
     candidate.resourceTypes.includes(type) || (candidate.supportingResourceTypes || []).includes(type)
   ));

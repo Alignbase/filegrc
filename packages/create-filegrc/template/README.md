@@ -63,3 +63,5 @@ For a nonmaterial administrative correction, choose **Nonmaterial amendment** on
 The nonmaterial amendment workflow is available from FileGRC 0.19.0 with model v13. Existing workspaces need no model migration. The 0.19 runtime also reads existing 0.18 workspaces; 0.18 runtimes reject repositories pinned to 0.19, so hosted services must approve and install the new runtime before owners adopt these records.
 
 Periodic reviews, population cutoffs, and whole-period proof have separate meanings. See the [Obligation population timing guide](https://github.com/Alignbase/filegrc/blob/main/docs/obligation-population-timing.md) before choosing or correcting a schedule.
+
+When duties or procedures change during a period, use [time-bound Control coverage](https://github.com/Alignbase/filegrc/blob/main/docs/time-bound-control-coverage.md) to retain actual dates, prior operating proof, and a bounded owner assessment without rewriting independent approvals.
