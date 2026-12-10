@@ -201,17 +201,24 @@ export async function assessProgramBaseline(loaded, program, controls, asOf, mak
     } else if (profile.id === "provider-access") {
       const { componentIds, grants } = providerAccessPopulation(loaded, program, selected);
       const assessments = await Promise.all(candidates.map(async (candidate) => {
-        const assessment = assessProgramAccessReview(candidate, loaded, program, selected, asOf, { permittedDate });
+        const assessment = assessProgramAccessReview(candidate, loaded, program, selected, asOf, { permittedDate, historicalPermittedDate: (date) => Boolean(date && date <= asOf) });
+        if (assessment.historicalReviewCommit && !currentDate(candidate.completedOn)) {
+          assessment.missingFacts = [...assessment.missingFacts, "completed-access-reconciliation"];
+          assessment.complete = false;
+        }
         if (!await currentProcedureContent(loaded, candidate)) {
           assessment.missingFacts.push("actual-provider-population-and-results");
           assessment.complete = false;
         }
         return assessment;
       }));
-      const result = assessments.find(({ complete }) => complete) || assessments.sort((a, b) => a.missingFacts.length - b.missingFacts.length)[0];
-      complete = componentIds.length > 0 && result?.complete === true; record = byId.get(result?.resourceId) || record;
+      const byCompletionDate = (a, b) => byId.get(b.resourceId).completedOn.localeCompare(byId.get(a.resourceId).completedOn);
+      const result = assessments.filter(({ complete }) => complete).sort(byCompletionDate)[0]
+        || assessments.sort((a, b) => a.missingFacts.length - b.missingFacts.length)[0];
+      complete = result?.complete === true && (componentIds.length > 0 || Boolean(result.historicalReviewCommit));
+      record = byId.get(result?.resourceId) || record;
       title = "Reconcile actual provider access";
-      work = `Obtain the actual human and service-account lists from ${componentIds.map((id) => byId.get(id)?.title || id).join(", ") || "the scoped providers"}. Check export filters and completeness, compare every account and permission with approved Access Grants and current people or Service Accounts, and decide whether each grant stays, changes or is removed. Investigate missing accounts, orphan access and count differences, record exceptions and follow-up work, then complete the existing Access Review and its normal approval. A successful export rehearsal does not perform this reconciliation.`;
+      work = "At the scheduled review, obtain the human and service-account lists for the reviewed providers. Check export filters and completeness, compare accounts and permissions with approved Access Grants and identities, and record decisions and follow-up. A completed review keeps its dated scope. Authorize or revoke access changes between reviews through the applicable access controls.";
       acceptance = "A completed Access Review explains every scoped provider's identity boundary and retains checked actual account populations, including real zero counts. Reconcile each account row with its accountable Person or Service Account, mapped grants, explained provider-managed exclusion, or retained removal proof. Inherited identity stores link the reconciled provider; Components without an identity store retain bounded configuration proof. Account and grant counts are separate. Cover all active grants and their decisions, resolve unknown access, and keep the existing dated review approval. Removal and change decisions need actual resolution or an unexpired approved Exception with assigned remediation and a deadline. Captured authenticated UI populations are allowed when provenance, capture time, completeness and accuracy are retained; do not label them API exports.";
       details = { ...details, suggestedValues: { sourceReconciliations: componentIds.map((componentId) => ({ componentId, boundary: null })) }, populationIds: grants.map(({ id }) => id), componentIds, candidateResults: assessments,
         resultIds: complete ? [record.id] : [], missingFacts: result?.missingFacts || ["completed-access-reconciliation"],
@@ -221,6 +228,32 @@ export async function assessProgramBaseline(loaded, program, controls, asOf, mak
           ...(result.missingGrantIds.length ? [`Review and record a decision for: ${result.missingGrantIds.map((id) => byId.get(id)?.title || id).join(", ")}.`] : []),
           ...(result.missingSourceIds.length ? [`Retain a checked actual account export with reconciled counts from: ${result.missingSourceIds.map((id) => byId.get(id)?.title || id).join(", ")}.`] : [])
         ] : [] };
+      const historical = assessments.filter((item) => item.historicalReviewCommit).sort(byCompletionDate);
+      const live = result?.complete ? result : historical[0];
+      const liveScope = new Set(live?.reviewedComponentIds || []);
+      const otherReviews = historical.filter((item) => item !== live);
+      const reviewedGrantIds = new Set((byId.get(live?.resourceId)?.grantDecisions || []).map(({ accessGrantId }) => accessGrantId));
+      const otherGrantIds = otherReviews.flatMap((item) => item.currentAccessGrantIds.filter((id) =>
+        !reviewedGrantIds.has(id) && (byId.get(id)?.status !== "active" || !componentIds.includes(byId.get(id)?.componentId))));
+      const otherIdentityIds = otherReviews.flatMap((item) => item.unaccountableComponentIds.filter((id) => !liveScope.has(id)));
+      const currentAccessGrantIds = unique([...live?.currentAccessGrantIds || [], ...otherGrantIds]);
+      const currentIdentityIds = unique([...live?.unaccountableComponentIds || [], ...otherIdentityIds]);
+      const currentAccessIssues = unique([...live?.currentAccessIssues || [],
+        ...(otherGrantIds.length ? ["current-authorized-access"] : []),
+        ...(otherIdentityIds.length ? ["accountable-provider-identities"] : [])]);
+      if (currentAccessIssues.length) {
+        const grants = currentAccessGrantIds.map((id) => byId.get(id)?.title || id);
+        const identities = currentIdentityIds.map((id) => byId.get(id)?.title || id);
+        checks.push(makeCheck("baseline-provider-access-authorization", "Resolve current access authorization", false,
+          "Verify the affected current access. Record the approved grant or removal and retain the actual proof.",
+          "Current access has a valid authorization and accountable identity, or its revocation is recorded.",
+          byId.get(currentAccessGrantIds[0]) || byId.get(currentIdentityIds[0]) || record,
+          byId.get(currentAccessGrantIds[0]) ? "access-grant" : byId.get(currentIdentityIds[0])?.type || profile.resourceType,
+          { controlIds, populationIds: currentAccessGrantIds, missingFacts: currentAccessIssues, instructions: [
+            ...(grants.length ? [`Check the affected Access Grants: ${grants.join(", ")}.`] : []),
+            ...(identities.length ? [`Check the affected provider identities in: ${identities.join(", ")}.`] : [])
+          ] }, program));
+      }
     }
     if (title) checks.push(makeCheck(`baseline-${profile.id}`, title, complete, work, acceptance, record, profile.resourceType, details, program));
   }
