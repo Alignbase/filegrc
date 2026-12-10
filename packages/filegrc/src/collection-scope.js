@@ -437,7 +437,10 @@ function retentionScheduleRowProposalValue(record, loaded, options = {}) {
     value.sourceDecisionRevisions = Object.fromEntries(options.legacyGovernedLifecycleMetadata
       ? resourceReviewRevisionsSync(loaded, record.sourceResourceIds || [], "legacy", false, options.historicalCommit || null, record, false)
       : retentionDecisionSourceRevisions(loaded, record, record.sourceResourceIds || [], {
-          stableRuleSemantics: options.retentionRuleSemantics === true, historicalCommit: options.historicalCommit || null
+          // Compare against the sources bound by this approval's snapshot.
+          // Only the current schedule may normalize to that approved basis.
+          stableRuleSemantics: options.retentionRuleSemantics === true && !options.historicalCommit,
+          historicalCommit: options.historicalCommit || null
         }));
   }
   return value;
