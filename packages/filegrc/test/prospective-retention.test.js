@@ -15,7 +15,7 @@ import { reviewHistoricalWorkspace, reviewHistoryContext } from "../src/historic
 import { validateWorkspace } from "../src/validate.js";
 import { runCli } from "../src/cli.js";
 import { serveWorkspace } from "../src/index.js";
-import { retentionRuleRevision } from "../src/retention-applications.js";
+import { retentionRuleRevision, saveRetentionApplication, scaffoldRetentionApplication } from "../src/retention-applications.js";
 import { assessOperatingPreparation } from "../src/operating-preparation.js";
 import { scaffoldPeriodImpactReview, recordPeriodImpactReview } from "../src/period-impact.js";
 
@@ -155,6 +155,60 @@ test("an owner-reviewed changed whole Document still requires new independent re
   loaded = await loadWorkspace(f.root);
   assert.equal(assessCollectionReview(loaded, "retention-schedule-item").complete, false,
     "Exact owner fit review does not independently approve changed retention duties in a whole Document");
+});
+
+test("a vendor swap preserves the latest schedule approval bound to a Policy successor", async (context) => {
+  const f = await fixture(context, 1);
+  let loaded = await loadWorkspace(f.root);
+  const row = loaded.entries.find(({ record }) => record.id === f.rowId);
+  const vendorPath = join(f.root, "data/vendors/vendor-business-records.json");
+  const vendor = {
+    id: "vendor-business-records", type: "vendor", title: "Business records provider",
+    status: "active", category: "software", criticality: "medium", ownerIds: ["person-example"],
+    informationTypeIds: row.record.informationTypeIds
+  };
+  await adoptWorkflowRuntime(f.root);
+  await writeJson(vendorPath, vendor);
+  await writeJson(row.path, { ...row.record, reviewedSourceRevisions: Object.fromEntries(prospective(loaded, row.record)) });
+  await commitWorkspaceFiles(f.root, "Prepare the schedule against the approved successor");
+  const review = await scaffoldCollectionReview(f.root, { resourceType: "retention-schedule-item" });
+  await applyCollectionReview(f.root, { ...review, reviewedByIds: ["person-independent-approver-example"], reviewedOn: f.today,
+    rationale: "Reviewed the schedule with the current provider and the approved policy successor.", confirmed: true });
+  await commitWorkspaceFiles(f.root, "Independently approve the successor-bound retention schedule");
+  const activation = await scaffoldGovernedContentActivation(f.root);
+  await activateGovernedContent(f.root, { ...activation, activatedByIds: ["person-example"], confirmed: true });
+  await commitWorkspaceFiles(f.root, "Activate the approved policy successor");
+  loaded = await loadWorkspace(f.root);
+  const approval = loaded.entries.find(({ record }) => record.type === "collection-review"
+    && record.resourceType === "retention-schedule-item" && record.status === "active");
+  const approvalBytes = await readFile(approval.path, "utf8");
+  await writeJson(vendorPath, { ...vendor, status: "terminated", endDate: f.today,
+    statusTransition: { changedOn: f.today, changedByIds: ["person-example"], reason: "The service ended." } });
+  loaded = await loadWorkspace(f.root);
+  assert.equal(assessCollectionReview(loaded, "retention-schedule-item").complete, true);
+  const replacement = { ...vendor, id: "vendor-replacement", title: "Replacement business records provider" };
+  await writeJson(join(f.root, "data/vendors", `${replacement.id}.json`), replacement);
+  assert.equal(assessCollectionReview(await loadWorkspace(f.root), "retention-schedule-item").complete, false);
+  const application = await scaffoldRetentionApplication(f.root, row.record.id);
+  Object.assign(application.record, {
+    scopeResourceIds: [replacement.id],
+    informationTypeIds: row.record.informationTypeIds,
+    reviewedById: "person-example",
+    authorityAppointmentId: "appointment-example",
+    purpose: "Keep working business records.",
+    rationale: "The same information type, cutoff, disposal and hold duties apply to the replacement service.",
+    disposalImplementation: "Delete eligible expired records through the provider after checking for holds.",
+    confirmations: Object.fromEntries(Object.keys(application.record.confirmations).map((key) => [key, true]))
+  });
+  const preview = await saveRetentionApplication(f.root, application, { preview: true });
+  await saveRetentionApplication(f.root, preview);
+  await commitWorkspaceFiles(f.root, "Apply the approved rule to the replacement provider");
+  loaded = await loadWorkspace(f.root);
+  assert.equal(assessCollectionReview(loaded, "retention-schedule-item").complete, true);
+  assert.equal(await readFile(approval.path, "utf8"), approvalBytes);
+  await writeJson(row.path, { ...loaded.resources.find(({ id }) => id === f.rowId),
+    retentionPeriod: { basis: "fixed", amount: 2, unit: "year" } });
+  assert.equal(assessCollectionReview(await loadWorkspace(f.root), "retention-schedule-item").complete, false);
 });
 
 test("cutover bindings reject unapproved, altered, owner-approved and competing sources", async (context) => {

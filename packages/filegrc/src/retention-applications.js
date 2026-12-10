@@ -157,7 +157,8 @@ function retentionApplicationIssuesUncached(loaded, record, { includeStale = tru
     || review.decision !== "complete" || review.collectionRevision !== record.approvalRevision
     || !(review.populationResourceIds || []).includes(rule.id) || !original
     || !calculationMemo(historical, "retention-application-independent-approval", [review.collectionRevision, review.scopeRevision], () => collectionRevisionMatches(historical, "retention-schedule-item", review.collectionRevision, { historicalCommit: review.scopeRevision }))
-    || retentionRuleRevision(original, historical) !== record.ruleRevision) {
+    || (retentionRuleRevision(original, historical, { semanticBasis: { workspace: historical, rule: original } }) !== record.ruleRevision
+      && retentionRuleRevision(original, historical) !== record.ruleRevision)) {
     fail("Choose a rule contained in an exact committed independent schedule approval. An owner application cannot create or replace that approval.");
     return issues;
   }
@@ -251,10 +252,12 @@ async function scaffoldRetentionApplicationUncached(input, ruleId) {
   const committedReview = committed?.resources.find(({ id }) => id === review.id);
   const originalWorkspace = review.scopeRevision ? reviewHistoricalWorkspace(reviewHistoryContext(loaded.root, loaded), review.scopeRevision) : null;
   const original = originalWorkspace?.resources.find(({ id }) => id === rule.id);
-  if (!original || retentionRuleRevision(original, originalWorkspace) !== retentionRuleRevision(rule, operating)
+  const semanticBasis = { workspace: originalWorkspace, rule: original };
+  const approvedRuleRevision = original ? retentionRuleRevision(original, originalWorkspace, { semanticBasis }) : null;
+  if (!original || approvedRuleRevision !== retentionRuleRevision(rule, operating, { semanticBasis })
     || JSON.stringify(committedReview) !== JSON.stringify(review)) throw applicationError("Commit the exact independent schedule approval before applying its unchanged rule. Material rule changes need independent review.");
   return { record: { type: "retention-application", id: "retention-application-" + rule.id.replace(/^retention-schedule-item-/, "") + "-service", title: "Apply " + rule.title,
-    status: "active", ruleId, ruleRevision: retentionRuleRevision(rule, operating), approvalId: review.id, approvalRevision: review.collectionRevision, approvalCommit,
+    status: "active", ruleId, ruleRevision: approvedRuleRevision, approvalId: review.id, approvalRevision: review.collectionRevision, approvalCommit,
     programId: review.scopeResourceIds?.length === 1 ? review.scopeResourceIds[0] : null,
     scopeResourceIds: [], informationTypeIds: [], reviewedScopeRevisions: {}, reviewedById: null, authorityAppointmentId: null,
     reviewedOn: currentCalendarDate(loaded.workspace.timezone || "UTC"), purpose: null, rationale: null, disposalImplementation: null,
