@@ -107,8 +107,9 @@ test("new setup-account classification preserves a frozen review while current r
   let loaded = await loadWorkspace(f.root);
   let program = loaded.resources.find(record => record.type === "program");
   let assessment = assessProgramAccessReview(f.review, loaded, program, providerAccessControls(loaded, program), "2026-07-07");
-  assert.equal(assessment.complete, false, "Actual live setup access still needs current reconciliation.");
-  assert.ok(assessment.missingFacts.includes("all-provider-components"));
+  assert.equal(assessment.complete, true, "Live setup access does not reopen the dated review");
+  assert.ok(assessment.currentAccessIssues.includes("current-authorized-access"));
+  assert.deepEqual(assessment.currentAccessGrantIds, [setupGrant.id]);
   assert.deepEqual((await validateWorkspace(f.root)).diagnostics.filter(({ code }) => /occurrence|member|population/.test(code)), []);
   const correction = { ...setupGrant, status: "approved" };
   delete correction.provisionedByIds; delete correction.provisionedOn;
@@ -116,6 +117,7 @@ test("new setup-account classification preserves a frozen review while current r
   loaded = await loadWorkspace(f.root); program = loaded.resources.find(record => record.type === "program");
   assessment = assessProgramAccessReview(f.review, loaded, program, providerAccessControls(loaded, program), "2026-07-07");
   assert.equal(assessment.complete, true, JSON.stringify(assessment.missingFacts));
+  assert.deepEqual(assessment.currentAccessIssues, []);
   assert.deepEqual((await validateWorkspace(f.root)).diagnostics.filter(({ code }) => /occurrence|member|population/.test(code)), []);
   assert.equal(await readFile(occurrencePath, "utf8"), originalOccurrence);
   assert.equal(await readFile(reviewPath, "utf8"), originalReview);

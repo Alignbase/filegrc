@@ -453,7 +453,7 @@ test("setup eligibility retains the planner's rule, activation anchor and offset
 });
 
 
-test("committed access populations survive later closure while current scope and identities stay required", async (context) => {
+test("committed access reviews keep their dated scope while current authorization remains actionable", async (context) => {
   const { root, loaded, get, baseline } = await fixture(context, "IAM-01");
   const review = get("access-review"), grant = get("access-grant"), proof = get("evidence"), service = get("service-account");
   const component = get("component");
@@ -480,27 +480,33 @@ test("committed access populations survive later closure while current scope and
   git("add", "data/access-reviews"); git("commit", "-m", "Record completed provider review");
   git("add", "data"); git("commit", "-m", "Retain provider review supporting records");
   assert.equal((await baseline("provider-access")).complete, true);
+  const assertAccessIssue = async () => {
+    assert.equal((await baseline("provider-access")).complete, true);
+    const issue = await baseline("provider-access-authorization");
+    assert.equal(issue.complete, false);
+    assert.ok(issue.missingFacts.length);
+  };
   const revoke = (item) => Object.assign(item, { status: "revoked", deprovisionedOn: "2026-08-01",
     deprovisionedByIds: [get("person").id], deprovisionReason: "Closed after the reviewed population" });
   const serviceGrantBeforeClosure = structuredClone(serviceGrant);
   serviceGrant.status = "requested";
-  assert.equal((await baseline("provider-access")).complete, false, "Requested or approved access is not proved closed");
+  await assertAccessIssue();
   Object.assign(serviceGrant, serviceGrantBeforeClosure);
   revoke(serviceGrant); serviceGrant.deprovisionedOn = "2026-12-01";
-  assert.equal((await baseline("provider-access")).complete, false, "A future revocation does not close today's access");
+  await assertAccessIssue();
   serviceGrant.deprovisionedOn = "2026-06-01";
-  assert.equal((await baseline("provider-access")).complete, false, "Backdating closure before the active reviewed grant is not a later lifecycle change");
+  await assertAccessIssue();
   revoke(serviceGrant); service.status = "disabled";
   let result = await baseline("provider-access");
   assert.equal(result.complete, true, JSON.stringify(result.candidateResults));
   assert.equal(review.grantDecisions[1].decision, "retain");
   assert.equal(review.populationCount, 2);
   Object.assign(component, { status: "retired", statusTransition: { changedOn: "2026-08-01", changedByIds: [get("person").id], reason: "Service retired" } });
-  assert.equal((await baseline("provider-access")).complete, false, "Active access to a retired service still needs resolution");
+  await assertAccessIssue();
   const control = get("control"), originalComponentIds = control.componentIds, originalSourceIds = control.evidenceSourceComponentIds;
   control.componentIds = []; control.evidenceSourceComponentIds = [];
-  const orphan = (await baseline("provider-access")).candidateResults[0];
-  assert.ok(orphan.missingFacts.includes("current-authorized-access"), "Removing retired provider links must not conceal still-active access");
+  assert.ok((await baseline("provider-access-authorization")).missingFacts.includes("current-authorized-access"),
+    "Removing retired provider links must not conceal still-active access");
   control.componentIds = originalComponentIds; control.evidenceSourceComponentIds = originalSourceIds;
   revoke(grant);
   result = await baseline("provider-access");
@@ -529,25 +535,42 @@ test("committed access populations survive later closure while current scope and
   const nextComponent = { ...component, id: "component-new-provider", status: "active" };
   delete nextComponent.statusTransition;
   loaded.resources.push(nextComponent);
-  assert.equal((await baseline("provider-access")).complete, false, "A newly active provider is not covered by the old snapshot");
+  assert.equal((await baseline("provider-access")).complete, true, "A newly active provider does not reopen the prior review");
+  assert.equal(await baseline("provider-access-authorization"), undefined);
   loaded.resources.pop(); component.status = "active"; delete component.statusTransition;
   serviceGrant.status = "active"; delete serviceGrant.deprovisionedOn; delete serviceGrant.deprovisionedByIds; delete serviceGrant.deprovisionReason;
-  assert.equal((await baseline("provider-access")).complete, false, "A live grant to a disabled identity cannot inherit old authorization");
+  await assertAccessIssue();
   service.status = "active";
   service.reviewDueOn = "2026-09-01";
-  assert.equal((await baseline("provider-access")).complete, false, "A live identity still needs its current review");
+  await assertAccessIssue();
   delete service.reviewDueOn;
   assert.equal((await baseline("provider-access")).complete, true);
   serviceGrant.accessLevel = "New elevated authority";
-  assert.equal((await baseline("provider-access")).complete, false, "Material grant changes need current review");
+  await assertAccessIssue();
   serviceGrant.accessLevel = grant.accessLevel;
   const outside = { ...component, id: "component-outside-program", systemUses: [] };
   loaded.resources.push(outside); serviceGrant.componentId = outside.id;
-  assert.equal((await baseline("provider-access")).complete, false, "Moving reviewed access out of scope cannot conceal its changed authority");
+  await assertAccessIssue();
   loaded.resources.pop(); serviceGrant.componentId = component.id;
-  const extraGrant = { ...serviceGrant, id: "access-grant-added-after-review" };
+  const extraGrant = { ...serviceGrant, id: "access-grant-added-after-review", provisionedOn: "2026-08-01" };
   loaded.resources.push(extraGrant);
-  assert.equal((await baseline("provider-access")).complete, false, "A new active grant requires its own decision and account mapping");
+  assert.equal((await baseline("provider-access")).complete, true, "An authorized grant after the review belongs to the next cycle");
+  assert.equal(await baseline("provider-access-authorization"), undefined);
+  const nextService = { ...service, id: "service-account-added-after-review", expiresOn: "2026-09-01" };
+  loaded.resources.push(nextService);
+  extraGrant.subjectId = nextService.id;
+  await assertAccessIssue();
+  delete nextService.expiresOn;
+  nextService.reviewDueOn = "2026-09-01";
+  await assertAccessIssue();
+  delete nextService.reviewDueOn;
+  assert.equal(await baseline("provider-access-authorization"), undefined);
+  loaded.resources.pop();
+  extraGrant.subjectId = service.id;
+  extraGrant.approvedOn = "2026-12-01";
+  await assertAccessIssue();
+  delete extraGrant.approvedOn;
+  await assertAccessIssue();
   loaded.resources.pop(); revoke(serviceGrant); service.status = "disabled";
   const fresh = { ...loaded, resources: structuredClone(loaded.resources) };
   const freshProgram = fresh.resources.find(({ type }) => type === "program"), freshReview = fresh.resources.find(({ id }) => id === review.id);
@@ -588,6 +611,11 @@ test("historical access reuse still checks retained removal proof", async (conte
   git("init", "--initial-branch=main"); git("config", "user.name", "Example Owner"); git("config", "user.email", "owner@example.com");
   git("add", "data"); git("commit", "-m", "Complete access removal review");
   assert.equal((await baseline("provider-access")).complete, true);
+  const revokedGrant = structuredClone(grant);
+  grant.status = "active";
+  assert.equal((await baseline("provider-access")).complete, true);
+  assert.ok((await baseline("provider-access-authorization")).missingFacts.includes("current-authorized-access"));
+  Object.assign(grant, revokedGrant);
   resolution.status = "draft";
   const invalid = (await baseline("provider-access")).candidateResults[0];
   assert.equal(invalid.complete, false);

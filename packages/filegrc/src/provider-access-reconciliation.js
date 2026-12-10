@@ -4,10 +4,10 @@ import { appointmentWasAuthorizedOn, personWasActiveOn } from "./soc2.js";
 // Provider accounts, permissions and Access Grants are different populations.
 // Reconcile actual export rows without treating a grant count as an account count.
 export function assessProviderAccessReconciliation(candidate, context) {
-  const { componentIds, exports, byId, asOf, valid, proofValid, grants } = context;
+  const { componentIds, exports, byId, asOf, valid, proofValid, grants, historicalRemovalGrants } = context;
   const rows = candidate.sourceReconciliations;
   const missingSourceIds = [], issues = [], unresolvedAccountReferences = [], mappedGrantIds = new Set();
-  const byComponent = new Map();
+  const byComponent = new Map(), unaccountableComponentIds = new Set();
   for (const row of rows) {
     if (byComponent.has(row.componentId) || !componentIds.includes(row.componentId)) issues.push("unique-scoped-provider-reconciliations");
     byComponent.set(row.componentId, row);
@@ -71,6 +71,8 @@ export function assessProviderAccessReconciliation(candidate, context) {
       references.add(reference);
       if (account.disposition === "unresolved") { unresolvedAccountReferences.push({ componentId, accountReference: reference }); continue; }
       const mapped = (account.accessGrantIds || []).map((id) => byId.get(id));
+      if (account.disposition === "removed" && (!account.rationale?.trim()
+        || !boundedProof(account.resolutionEvidenceIds, componentId, proof?.generatedAt))) issues.push("resolved-provider-account-removals");
       if (new Set(account.accessGrantIds || []).size !== mapped.length
         || mapped.some((grant) => grant?.type !== "access-grant" || !valid(grant)
           || directSource(grant.componentId) !== componentId || grant.subjectId !== account.subjectId
@@ -82,8 +84,10 @@ export function assessProviderAccessReconciliation(candidate, context) {
         continue;
       }
       if (account.disposition === "removed") {
-        if (!account.rationale?.trim() || !boundedProof(account.resolutionEvidenceIds, componentId, proof?.generatedAt)
-          || mapped.some((grant) => !["revoked", "expired"].includes(grant.status) || !grant.deprovisionedOn || grant.deprovisionedOn > candidate.approvedOn)) {
+        if (mapped.some((grant) => {
+          const removal = grant.status === "active" && historicalRemovalGrants?.get(grant.id) || grant;
+          return !["revoked", "expired"].includes(removal.status) || !removal.deprovisionedOn || removal.deprovisionedOn > candidate.approvedOn;
+        })) {
           issues.push("resolved-provider-account-removals");
         }
         for (const grant of mapped) mappedGrantIds.add(grant.id);
@@ -102,7 +106,10 @@ export function assessProviderAccessReconciliation(candidate, context) {
           && candidate.approvedByIds?.length > 0 && candidate.approvedByIds.every((id) => personWasActiveOn(byId.get(id), candidate.approvedOn))
           && candidate.approvedOn >= candidate.completedOn && candidate.approvedOn <= asOf
         : account.authorizationKind === "service-account-inventory" && subject?.type === "service-account";
-      if (account.disposition !== "authorized" || !currentSubject || !authorization || mapped.some((grant) => grant.status !== "active")) issues.push("accountable-provider-identities");
+      if (account.disposition !== "authorized" || !currentSubject || !authorization || mapped.some((grant) => grant.status !== "active")) {
+        issues.push("accountable-provider-identities");
+        unaccountableComponentIds.add(componentId);
+      }
       for (const grant of mapped) mappedGrantIds.add(grant.id);
     }
   }
@@ -110,5 +117,5 @@ export function assessProviderAccessReconciliation(candidate, context) {
   if (missingMappedGrantIds.length) issues.push("mapped-current-access-grants");
   if (unresolvedAccountReferences.length) issues.push("unresolved-provider-accounts");
   if (candidate.populationCount !== populationCount) issues.push("reconciled-account-counts");
-  return { issues: [...new Set(issues)], missingSourceIds, missingMappedGrantIds, unresolvedAccountReferences };
+  return { issues: [...new Set(issues)], missingSourceIds, missingMappedGrantIds, unresolvedAccountReferences, unaccountableComponentIds: [...unaccountableComponentIds] };
 }
