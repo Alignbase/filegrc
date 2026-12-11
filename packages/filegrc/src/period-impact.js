@@ -136,7 +136,7 @@ function historicalRevision(loaded, record, commit) {
   return revision(historical, content);
 }
 
-function inventoryOperatingRevision(record, omitDataUse = false) {
+export function inventoryOperatingRevision(record, omitDataUse = false) {
   const operating = { ...record, systemUses: (record.systemUses || []).map(({ systemId, roles }) => ({ systemId, roles })) };
   return calculateRevision("content", JSON.stringify(canonical(Object.fromEntries([
     "status", "componentKind", "criticality", "ownerIds", "vendorId", "systemUses", "informationUses", "classificationId", "internetExposed", "continuityObjectives"

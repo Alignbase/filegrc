@@ -7,12 +7,13 @@ import { substantiveMarkdown, openPlaceholderCount } from "./content-readiness.j
 import { preparationEvidenceIssues } from "./preparation-evidence.js";
 import { personWasActiveOn } from "./soc2.js";
 import { currentPartyPeople, partiesIndependent } from "./parties.js";
-import { programComponents, recordBelongsToProgram } from "./program.js";
+import { recordBelongsToProgram } from "./program.js";
 import { selectScopedCollectionRecords } from "./collection-scope.js";
 import { planObligations } from "./obligations.js";
 import { currentCalendarDate, timestampFromLocalDateTime } from "./time.js";
 import { modelSupports } from "../model/index.js";
 import { assertHistoricalRecordValid } from "./validate.js";
+import { datedProgramRiskScope, datedRiskEvidenceValid, programRiskScope, unresolvedRiskScopeChanges } from "./program-risk-baseline.js";
 
 const unique = (values) => [...new Set(values.filter(Boolean))];
 
@@ -41,7 +42,7 @@ export async function assessProgramBaseline(loaded, program, controls, asOf, mak
     try { assertHistoricalRecordValid(record, loaded.model, resourceDataPath(loaded.model, record)); return true; }
     catch { return false; }
   };
-  const actualPeople = (ids, date) => ids?.length > 0 && ids.every((id) => personWasActiveOn(byId.get(id), date));
+  const actualPeople = (ids, date, actors = byId) => ids?.length > 0 && ids.every((id) => personWasActiveOn(actors.get(id), date));
   const evidence = (record) => (record.evidenceIds || []).map((id) => byId.get(id));
   const proofValid = (record) => {
     const proofs = evidence(record);
@@ -56,9 +57,16 @@ export async function assessProgramBaseline(loaded, program, controls, asOf, mak
   const calendar = planObligations(loaded.resources, { root: loaded.root, loaded, model: loaded.model, programId: program.id, asOf, from: asOf, through: asOf, includeComplete: true }).calendarItems;
   const checks = [];
   for (const profile of loaded.model.operatingPreparation?.baselineProfiles || []) {
-    const schedules = obligations.filter((record) => profile.activities.includes(record.activityType));
-    const selected = profile.id === "provider-access" ? providerAccessControls(loaded, program, controls) : controls.filter((control) => profile.controlCodes.includes(control.code)
-      || schedules.some((record) => record.controlIds?.includes(control.id) || ruleFor(record).controlIds?.includes(control.id)));
+    const matchingSchedules = obligations.filter((record) => profile.activities.includes(record.activityType));
+    const matchesControl = (schedule, id) => schedule.controlIds?.includes(id) || ruleFor(schedule).controlIds?.includes(id);
+    const profileControls = controls.filter((control) => profile.controlCodes.includes(control.code));
+    const programRiskControls = profile.id === "program-risk" && profileControls.length > 0;
+    const schedules = programRiskControls
+      ? matchingSchedules.filter((schedule) => profileControls.some(({ id }) => matchesControl(schedule, id)))
+      : matchingSchedules;
+    const selected = profile.id === "provider-access" ? providerAccessControls(loaded, program, controls)
+      : programRiskControls ? profileControls
+      : controls.filter((control) => profileControls.includes(control) || schedules.some((schedule) => matchesControl(schedule, control.id)));
     if (!selected.length) continue;
     const controlIds = selected.map(({ id }) => id);
     const notBefore = selected.flatMap((control) => [control.effectiveOn, control.procedureEffectiveOn]).filter(Boolean).sort().at(-1);
@@ -88,34 +96,60 @@ export async function assessProgramBaseline(loaded, program, controls, asOf, mak
       approval: "Reuse the record's normal review and existing proof. This baseline adds no separate independent approval; reconcile scheduled occurrences separately using their allowed dates and scope." };
     let record = candidates[0], complete = false, title, work, acceptance;
     if (profile.id === "program-risk") {
-      const components = programComponents(loaded, program).filter(({ status }) => status === "active");
-      const scope = { systemIds: program.systemIds || [], componentIds: components.map(({ id }) => id),
-        vendorIds: unique(components.map(({ vendorId }) => vendorId)),
-        commitmentIds: loaded.resources.filter((record) => record.type === "commitment" && record.status === "active"
-          && recordBelongsToProgram(record, program, byId, loaded.model)).map(({ id }) => id),
-        riskIds: loaded.resources.filter((record) => record.type === "risk" && ["open", "monitoring"].includes(record.status)
-          && recordBelongsToProgram(record, program, byId, loaded.model)).map(({ id }) => id) };
+      const scope = programRiskScope(loaded, program, byId);
+      const datedApprovals = new Map();
+      const scopedAssessments = [];
       const assessments = await Promise.all(candidates.map(async (candidate) => {
         if (!valid(candidate)) return { resourceId: candidate.id, complete: false, missingFacts: ["valid-risk-assessment"], missingScopeIds: [] };
-        const missingScopeIds = Object.entries(scope).flatMap(([field, ids]) => ids.filter((id) => !candidate[field]?.includes(id)));
+        const dated = datedProgramRiskScope(loaded, program, candidate, asOf);
+        const assessmentScope = dated?.scope || scope;
+        const missingScopeIds = Object.entries(assessmentScope).flatMap(([field, ids]) => ids.filter((id) => !candidate[field]?.includes(id)));
         const issues = [];
-        if (!valid(candidate) || candidate.status !== "complete" || !["enterprise-risk", "system-risk"].includes(candidate.assessmentKind)) issues.push("completed-program-assessment");
-        if (!scope.systemIds.length || missingScopeIds.length) issues.push("full-program-scope");
-        if (!permittedDate(candidate.completedOn)) issues.push("current-completion-date");
-        if (!candidate.approvedOn || candidate.approvedOn < candidate.completedOn || candidate.approvedOn > asOf
-          || !actualPeople(candidate.assessorIds, candidate.completedOn) || !actualPeople(candidate.reviewerIds, candidate.approvedOn)
-          || !partiesIndependent(candidate.assessorIds || [], candidate.reviewerIds || [], byId)) issues.push("existing-independent-risk-review");
-        if (!proofValid(candidate) || !await currentProcedureContent(loaded, candidate)) issues.push("assessment-results-and-proof");
-        return { resourceId: candidate.id, complete: !issues.length, missingFacts: issues, missingScopeIds };
+        const completed = candidate.status === "complete" && candidate.completedOn <= asOf;
+        const actors = dated?.approval?.byId || byId;
+        const reviewed = candidate.approvedOn && candidate.approvedOn >= candidate.completedOn && candidate.approvedOn <= asOf
+          && actualPeople(candidate.assessorIds, candidate.completedOn, actors) && actualPeople(candidate.reviewerIds, candidate.approvedOn, actors)
+          && partiesIndependent(candidate.assessorIds || [], candidate.reviewerIds || [], actors);
+        const acceptedProof = (dated ? dated.contentMatches && datedRiskEvidenceValid(candidate, dated.approval, byId, valid) : proofValid(candidate))
+          && await currentProcedureContent(loaded, candidate);
+        if (completed && reviewed && acceptedProof && dated) {
+          datedApprovals.set(candidate.id, dated);
+          scopedAssessments.push({ candidate, dated });
+        }
+        if (!completed || !["enterprise-risk", "system-risk"].includes(candidate.assessmentKind)) issues.push("completed-program-assessment");
+        if (!assessmentScope.systemIds.length || missingScopeIds.length) issues.push("full-program-scope");
+        const inScheduledWindow = windows.every((window) => candidate.completedOn >= window.dueWindowStart
+          && candidate.completedOn <= window.dueWindowEnd);
+        const completionEligible = dated && windows.length ? inScheduledWindow : permittedDate(candidate.completedOn);
+        if (!completionEligible) issues.push("current-completion-date");
+        if (!reviewed) issues.push("existing-independent-risk-review");
+        if (!acceptedProof) issues.push("assessment-results-and-proof");
+        return { resourceId: candidate.id, complete: !issues.length, missingFacts: issues, missingScopeIds,
+          ...(dated?.commit ? { historicalReviewCommit: dated.commit, assessedScope: dated.scope } : {}) };
       }));
-      const result = assessments.find(({ complete }) => complete) || assessments.sort((a, b) => a.missingFacts.length - b.missingFacts.length)[0];
-      record = byId.get(result?.resourceId) || record; complete = result?.complete === true;
+      const byCompletionDate = (a, b) => byId.get(b.resourceId).completedOn.localeCompare(byId.get(a.resourceId).completedOn);
+      const result = assessments.filter(({ complete }) => complete).sort(byCompletionDate)[0]
+        || assessments.sort((a, b) => a.missingFacts.length - b.missingFacts.length)[0];
+      complete = result?.complete === true; record = byId.get(result?.resourceId) || record;
+      const approved = complete ? result : assessments.filter((item) => datedApprovals.has(item.resourceId)
+        && item.missingFacts.every((fact) => fact === "current-completion-date")).sort(byCompletionDate)[0];
+      const dated = datedApprovals.get(approved?.resourceId);
+      const riskScopeIds = dated ? await unresolvedRiskScopeChanges(loaded, byId, dated, scope, byId.get(approved.resourceId), asOf, scopedAssessments) : [];
       title = "Complete the full program risk assessment";
       work = `Inspect threats, fraud, dependencies and changes across ${scope.systemIds.map((id) => byId.get(id)?.title || id).join(", ") || "the selected Systems"}, their Components, providers and approved commitments. Rate the risks and record response decisions, including the current risk register. Finish the existing Risk Assessment's results, methodology and evidence, then obtain its normal review by a person separate from the assessor. A vendor-only or narrow assessment cannot cover the program.`;
-      acceptance = "A completed current enterprise or system risk assessment explicitly covers every scoped System, active Component, provider, commitment and current Risk, with real results, proof and its existing independent review.";
+      acceptance = "A completed current enterprise or system risk assessment explicitly covers every System, active Component, provider, commitment and Risk in its dated scope, with real results, proof and its existing independent review.";
       details = { ...details, populationIds: unique(Object.values(scope).flat()), scope, candidateResults: assessments,
         resultIds: complete ? [record.id] : [], missingFacts: result?.missingFacts || ["completed-program-assessment"],
-        instructions: result?.missingScopeIds.length ? [`Include the missing program scope: ${result.missingScopeIds.map((id) => byId.get(id)?.title || id).join(", ")}.`] : [] };
+        instructions: result?.missingScopeIds.length ? [`Include the missing dated program scope: ${result.missingScopeIds.map((id) => byId.get(id)?.title || id).join(", ")}.`] : [] };
+      if (riskScopeIds.length) {
+        const affected = riskScopeIds.map((id) => byId.get(id)?.title || id);
+        checks.push(makeCheck("baseline-program-risk-changes", "Assess changes to the approved risk scope", false,
+          "Review the affected scope for changed risks and Controls. Record the dated owner impact decision for inventory changes, or perform the applicable reassessment.",
+          "Current scope changes have a supported impact assessment.",
+          byId.get(riskScopeIds[0]) || record, byId.get(riskScopeIds[0])?.type || profile.resourceType,
+          { controlIds, populationIds: riskScopeIds, missingFacts: ["risk-scope-change-review"],
+            instructions: [`Review the risk impact for: ${affected.join(", ")}.`] }, program));
+      }
     } else if (profile.id.startsWith("workforce-")) {
       const training = profile.id === "workforce-training";
       const policyIds = unique([...program.policyIds || [], ...selected.flatMap(({ policyIds = [] }) => policyIds)]

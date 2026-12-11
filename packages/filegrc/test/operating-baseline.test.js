@@ -9,6 +9,8 @@ import { join } from "node:path";
 import test from "node:test";
 import { makeComprehensiveWorkspace } from "./fixtures.js";
 import { reviewHistoryContext } from "../src/historical-workspace.js";
+import { currentPeriodImpactRevision } from "../src/period-impact.js";
+import { programRiskScope } from "../src/program-risk-baseline.js";
 import { loadWorkspace } from "../src/workspace.js";
 import { assessOperatingPreparation } from "../src/operating-preparation.js";
 import { contentRevision } from "../src/files.js";
@@ -30,7 +32,7 @@ async function fixture(context, code) {
   await writeFile(join(root, "data", resourceDataPath(loaded.model, controls[0])), JSON.stringify(controls[0]));
   const get = (type) => loaded.resources.find((record) => record.type === type);
   const baseline = (id) => assessOperatingPreparation(loaded, program, controls, "2026-10-13")
-    .then(({ baseline }) => baseline.find((check) => check.id === `baseline-${id}`));
+    .then(({ baseline, riskScopeChanges }) => id === "program-risk-changes" ? riskScopeChanges : baseline.find((check) => check.id === `baseline-${id}`));
   const person = get("person"); person.affiliation = "internal";
   await writeFile(join(root, "data", resourceDataPath(loaded.model, person)), JSON.stringify(person));
   return { root, loaded, program, controls, get, baseline };
@@ -67,6 +69,9 @@ test("full risk baseline rejects narrow, unfinished, unreviewed and rehearsal-on
   Object.assign(risk, { assessmentKind: "enterprise-risk", completedOn: "2026-07-01", approvedOn: "2026-07-02",
     assessorIds: ["person-example"], reviewerIds: ["person-independent-approver-example"] });
   assert.equal((await baseline("program-risk")).complete, true);
+  risk.sourceCommit = "d".repeat(40);
+  assert.equal((await baseline("program-risk")).complete, false, "A supplied but unbound source cannot establish passing proof");
+  delete risk.sourceCommit;
   risk.systemIds = [];
   assert.ok((await baseline("program-risk")).candidateResults[0].missingScopeIds.includes("system-example"));
   risk.systemIds = initial.scope.systemIds;
@@ -84,6 +89,69 @@ test("full risk baseline rejects narrow, unfinished, unreviewed and rehearsal-on
   risk.approvedOn = "2026-07-02";
   get("evidence").readinessTest = true;
   assert.equal((await baseline("program-risk")).complete, false);
+});
+
+test("approved risk scope stays dated and inventory changes need only their bound impact review", async (context) => {
+  const { root, loaded, program, get, baseline } = await fixture(context, "RSK-01");
+  const assessment = get("risk-assessment"), component = get("component"), person = get("person"), risk = get("risk");
+  const scope = programRiskScope(loaded, program, new Map(loaded.resources.map((record) => [record.id, record])));
+  Object.assign(assessment, scope, { assessmentKind: "enterprise-risk", completedOn: "2026-07-01",
+    approvedOn: "2026-07-02", assessorIds: [person.id], reviewerIds: ["person-independent-approver-example"] });
+  const write = (record) => writeFile(join(root, "data", resourceDataPath(loaded.model, record)), JSON.stringify(record));
+  await write({ ...assessment, status: "in-progress", approvedOn: undefined });
+  await writeFile(join(root, "package.json"), JSON.stringify({ dependencies: { filegrc: "0.24.4" } }));
+  await writeFile(join(root, "package-lock.json"), JSON.stringify({ packages: {
+    "": { dependencies: { filegrc: "0.24.4" } }, "node_modules/filegrc": { version: "0.24.4" }
+  } }));
+  let commitAt = "2026-07-01T18:00:00Z";
+  const git = (...args) => execFileSync("git", args, { cwd: root, encoding: "utf8",
+    env: { ...process.env, GIT_AUTHOR_DATE: commitAt, GIT_COMMITTER_DATE: commitAt } });
+  git("init", "--initial-branch=main");
+  git("config", "user.name", "Example Owner");
+  git("config", "user.email", "owner@example.com");
+  git("add", ".");
+  git("commit", "-m", "Record the assessment and its inventory");
+  assessment.sourceCommit = git("rev-parse", "HEAD").trim();
+  const added = { ...component, id: "component-replacement-provider", title: "Replacement provider", ownerIds: [person.id] };
+  loaded.resources.push(added);
+  await write(added);
+  risk.description = "The assessment recorded this change to the existing risk.";
+  await write(risk);
+  assessment.changedRiskIds = [risk.id];
+  commitAt = "2026-07-01T20:00:00Z";
+  git("add", ".");
+  git("commit", "-m", "Add provider after the assessed inventory");
+  await write(assessment);
+  commitAt = "2026-07-02T18:00:00Z";
+  git("add", ".");
+  git("commit", "-m", "Approve the dated program risk assessment");
+  assert.equal((await baseline("program-risk")).complete, true);
+  assert.deepEqual((await baseline("program-risk-changes")).populationIds, [added.id]);
+  added.periodImpactReview = { reviewedByIds: [person.id], reviewedOn: "2026-08-02", effectiveOn: "2026-08-01",
+    conclusion: "no-material-change", rationale: "The replacement keeps the same data and operating controls.",
+    reviewedRevision: await currentPeriodImpactRevision(loaded, added) };
+  assert.equal(await baseline("program-risk-changes"), undefined);
+  const proof = get("evidence"), originalProof = { ...proof };
+  proof.sourceDescription = "A different artifact under the same identifier.";
+  assert.equal((await baseline("program-risk")).complete, false);
+  delete proof.sourceDescription;
+  Object.assign(proof, originalProof);
+  added.systemUses = [...added.systemUses || [], { systemId: "system-other", roles: ["service-delivery"] }];
+  assert.deepEqual((await baseline("program-risk-changes")).populationIds, [added.id],
+    "A new use needs its own risk impact decision");
+
+  loaded.resources.pop();
+  assessment.title = "Revised assessment";
+  await write(assessment);
+  git("add", ".");
+  git("commit", "-m", "Edit the assessment without reapproving");
+  const [{ path }] = markdownEntries(loaded.model, assessment);
+  await writeFile(join(root, "data", path), "# Changed results\n\nThis changes the approved assessment conclusion.");
+  const fresh = await loadWorkspace(root);
+  const result = await assessOperatingPreparation(fresh, fresh.resources.find(({ type }) => type === "program"),
+    fresh.resources.filter(({ type }) => type === "control"), "2026-10-13");
+  assert.equal(result.baseline.find(({ id }) => id === "baseline-program-risk").complete, false,
+    "Changed narrative cannot reuse the dated approval");
 });
 
 test("risk baseline accepts supporting rehearsals alongside real proof without weakening evidence validity", async (context) => {
@@ -278,6 +346,24 @@ test("baseline reuse respects adopted calendar windows instead of a blanket fres
   assert.equal(result.completionWindows[0].startsOn, "2026-10-01");
   assessment.completedOn = "2026-10-05"; assessment.approvedOn = "2026-10-06";
   assert.equal((await baseline("program-risk")).complete, true);
+  const otherControlId = "control-unrelated-assessment";
+  const otherObligationId = "obligation-unrelated-assessment";
+  const otherRuleId = "obligation-rule-unrelated-assessment";
+  const obligation = get("obligation"), rule = get("obligation-rule");
+  loaded.resources.push(
+    { ...get("control"), id: otherControlId, code: "SEC-10" },
+    { ...obligation, id: otherObligationId, controlIds: [otherControlId], activeRuleId: otherRuleId, ruleIds: [otherRuleId] },
+    { ...rule, id: otherRuleId, obligationId: otherObligationId, controlIds: [otherControlId],
+      recurrence: { ...rule.recurrence, anchorDate: "2026-10-10" } }
+  );
+  get("program").controlIds.push(otherControlId);
+  const unrelated = planObligations(loaded.resources, { model: loaded.model, programId: get("program").id,
+    asOf: "2026-10-13", from: "2026-10-13", through: "2026-10-13", includeComplete: true })
+    .calendarItems.find(({ obligationId }) => obligationId === otherObligationId);
+  assert.equal(unrelated?.dueWindowStart, "2026-10-10");
+  result = await baseline("program-risk");
+  assert.equal(result.complete, true, "An unrelated assessment window cannot invalidate the annual program assessment.");
+  assert.deepEqual(result.completionWindows.map(({ obligationId }) => obligationId), [obligation.id]);
 });
 
 test("role training and external audiences stay specific to their adopted subject", async (context) => {

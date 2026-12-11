@@ -214,8 +214,11 @@ async function assessOperatingPreparationUncached(loaded, program, selectedContr
         commands: [...mutationCommands("program", program, program.title, program), "npx filegrc obligations --json", "npx filegrc reconcile --preview --json", ...mutationCommands("evidence", null, `${program.title} operating handoff rehearsal`, program)],
         approval: "No separate handoff approval is introduced. Use existing Evidence verification, normal Control oversight and existing independent Document content approvals." }, program)
   ];
-  return { baseline, ownership: { ...owner, preparationChecks: ownershipChecks, complete: ownershipChecks.every(({ complete }) => complete),
-    eventObligationIds: events.map(({ id }) => id) }, active: controls.some((control) => control.policyIds?.some((id) => byId.get(id)?.status === "active")) };
+  const active = controls.some((control) => control.policyIds?.some((id) => byId.get(id)?.status === "active"));
+  const riskScopeChanges = baseline.find(({ id }) => id === "baseline-program-risk-changes");
+  return { baseline: active && riskScopeChanges ? baseline.filter((check) => check !== riskScopeChanges) : baseline,
+    riskScopeChanges, ownership: { ...owner, preparationChecks: ownershipChecks, complete: ownershipChecks.every(({ complete }) => complete),
+      eventObligationIds: events.map(({ id }) => id) }, active };
 }
 
 function schedulePreparationPurpose(model, activityType, declaredPurpose) {
