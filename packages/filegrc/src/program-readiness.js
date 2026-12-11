@@ -1995,6 +1995,12 @@ async function operationStage(loaded, workspace, scope, records, byId, asOf, evi
   const currentRiskItem = fullRisk ? item("risk-assessment", fullRisk.complete ? "complete" : "action", fullRisk.title,
     fullRisk.complete ? fullRisk.acceptance : fullRisk.work, fullRisk.resourceId ? byId.get(fullRisk.resourceId) : { type: "risk-assessment" },
     { preparationChecks: [fullRisk], commands: fullRisk.commands }) : riskAssessmentItem(scope, records, byId, asOf);
+  const riskChanges = preparation?.riskScopeChanges;
+  const currentRiskItems = [currentRiskItem, ...(riskChanges ? [
+    item("risk-scope-changes", "action", "Risk assessment follow-up", "Review the current scope changes and keep the prior assessment with its dated approval.",
+      byId.get(riskChanges.resourceId) || { type: "risk-assessment" },
+      { preparationChecks: [riskChanges, fullRisk].filter(Boolean), commands: riskChanges.commands })
+  ] : [])];
   const goal = workspace?.assuranceGoal || "none";
   const alreadyOperating = modelSupports(model, "operating-preparation") && (records.some((record) => record.type === "policy" && record.status === "active"
     && scope.controls.some((control) => control.policyIds?.includes(record.id))) || Boolean(progressWindow?.start));
@@ -2023,7 +2029,7 @@ async function operationStage(loaded, workspace, scope, records, byId, asOf, evi
           : "The program can operate without an audit record. Keep dated evidence from every control occurrence.",
         workspace || { type: "workspace" }
       ),
-      currentRiskItem
+      ...currentRiskItems
     ]);
   }
 
@@ -2099,7 +2105,7 @@ async function operationStage(loaded, workspace, scope, records, byId, asOf, evi
         ]
       }
     ),
-    currentRiskItem
+    ...currentRiskItems
   ]);
 }
 

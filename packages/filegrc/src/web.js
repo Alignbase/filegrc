@@ -1422,8 +1422,7 @@ function renderFirstOperatingTasks(preview) {
   return '<details class="operating-preview panel"><summary>First eligible work and proof</summary><p>' + esc(preview.guidance) + '</p><div class="operating-preview-table"><table><thead><tr><th>Task</th><th>Owners</th><th>Population</th><th>Proof</th><th>Allowed dates and deadline basis</th></tr></thead><tbody>' + rows + '</tbody></table></div>' + (events ? '<h4>Triggered when an event occurs</h4><ul>' + events + '</ul>' : '') + '</details>';
 }
 
-function renderOperatingPreparation() {
-  const items = state.programReadiness?.stages?.find(({ id }) => id === "controls")?.items || [];
+function renderOperatingPreparation(items = state.programReadiness?.stages?.find(({ id }) => id === "controls")?.items || []) {
   return items.filter(({ preparationChecks }) => preparationChecks).map((item) => {
     const checks = item.preparationChecks || [];
     const remaining = checks.filter(({ complete }) => !complete);
@@ -2399,12 +2398,15 @@ function renderObligations(main, params = new URLSearchParams()) {
   const operationSetupSummary = operationLocked
     ? '<summary>Preview ' + proposedTriggers.length + ' proposed Policy Events and ' + proposedItems.length + ' proposed Work Queue items</summary>'
     : "";
+  const riskItems = state.programReadiness?.stages?.find(({ id }) => id === "operation")?.items
+    .filter(({ id }) => id === "risk-scope-changes") || [];
   main.innerHTML = '<div class="page obligation-board-page stage-overview-page"><nav class="breadcrumbs"><a href="#/">Overview</a><span>/</span><span>' + esc(stage.title) + '</span></nav>' +
     '<section class="stage-overview-hero"><div><p class="kicker">Step ' + esc(stage.number) + ' of 5</p><h2>' + esc(stage.title) + '</h2><p>' + esc(stage.summary) + '</p></div>' + stageProgressCard(stageProgress(stage)) + '</section>' +
     renderStageInstructions(stage) +
     renderHostedAutomation("run") +
     feedback +
     operationGate +
+    renderOperatingPreparation(riskItems) +
     activeOperation +
     '<details class="operation-setup-preview"' + operationSetupOpen + '>' + operationSetupSummary +
     renderEvents(setupTriggers, "setup", operationLocked ? "Review these starter workflows. They become available when their governing work is adopted." : "Trigger the matching workflow when an event occurs. filegrc adds every required action to the Work Queue with its owner and deadline.") +
