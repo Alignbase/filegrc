@@ -894,6 +894,13 @@ function validateObligationOccurrence(record, model, resources, entries, root, w
 function validateOccurrenceScheduleBinding(record, obligation, rule, resources, model, root, path, diagnostics, allowHistorical = true, sourceContext = null, options = {}) {
   if (obligation?.type !== "obligation" || rule?.type !== "obligation-rule") return;
   const start = record.coverage?.kind === "range" ? record.coverage.startsOn : null;
+  const loaded = { root, resources, model };
+  const correction = recordedCorrectionPopulation(loaded, record, rule);
+  const acceptsCommittedWindow = allowHistorical && (modelSupports(model, "operating-preparation")
+    || rule.recurrence?.anchorMode === "activation" || record.status === "superseded" && rule.status === "retired");
+  // A proved committed occurrence keeps its original schedule binding.
+  // Validate that binding before reconstructing today's operating calendar.
+  if (start && !correction && acceptsCommittedWindow && historicalOccurrenceScheduleBindingMatches(loaded, record)) return;
   const byId = registerGovernedLookup(new Map(resources.map((candidate) => [candidate.id, candidate])), sourceContext
     || { root, resources, model, workspace: resources.find(({ type }) => type === "workspace") });
   const timezone = resources.find(({ type }) => type === "workspace")?.timezone || "UTC";
@@ -916,7 +923,6 @@ function validateOccurrenceScheduleBinding(record, obligation, rule, resources, 
   }
   const expectedCoverage = wholePeriodCoverage(rule, recurrence, window, index);
   const expectedCutoff = populationCutoffDate(rule.selector, { ...window, dueWindowStart: expectedStart, dueWindowEnd: expectedEnd, requiredCoverage: expectedCoverage }, record);
-  const correction = recordedCorrectionPopulation({ root, resources, model }, record, rule);
   if (correction) {
     const prior = correction.source;
     const priorObligation = correction.resources.find(({ id }) => id === prior.obligationId);
@@ -954,10 +960,6 @@ function validateOccurrenceScheduleBinding(record, obligation, rule, resources, 
     || !bridge && governingRule?.id !== rule.id
     || JSON.stringify([...(record.ownerIds || [])].sort()) !== JSON.stringify([...(obligation.ownerIds || [])].sort())
   ) {
-    if (allowHistorical && (modelSupports(model, "operating-preparation") || rule.recurrence?.anchorMode === "activation"
-      || record.status === "superseded" && rule.status === "retired")) {
-      if (historicalOccurrenceScheduleBindingMatches({ root, resources, model }, record)) return;
-    }
     diagnostics.push(error(
       "invalid-obligation-occurrence-schedule-binding",
       path,

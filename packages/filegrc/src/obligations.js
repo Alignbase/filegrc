@@ -2421,15 +2421,6 @@ export function historicalScheduleOrigin(obligation, rule, byId, model, timezone
     if (!index?.available) return null;
     const rules = calendarContinuityRules(obligation, rule, byId, timezone);
     const ids = new Set(rules.map(({ id }) => id)), base = rules.at(-1);
-    const fromSnapshot = (snapshot, historicalRule) => {
-      const historicalObligation = snapshot?.resources.find(({ id }) => id === obligation.id);
-      if (!historicalObligation || historicalObligation.activityType !== obligation.activityType
-        || !historicalRule || !ids.has(historicalRule.id) || !sameCalendarClock(base, historicalRule, timezone)) return null;
-      const historicalById = registerGovernedLookup(new Map(snapshot.resources.map((record) => [record.id, record])), snapshot);
-      const result = obligationScheduleRecurrence(historicalObligation, historicalRule, historicalById, model, timezone, new Set(), asOf, { historicalOrigin: false });
-      if (!result.activationDate || result.activationDate > asOf) return null;
-      return { ...result, sourceCommit: snapshot.historicalCommit };
-    };
     const commits = loaded.historicalCommit ? index.commits.filter((commit) => isDataHistoryAncestor(loaded, commit, loaded.historicalCommit)) : index.commits;
     const positions = new Map(commits.map((commit, position) => [commit, position]));
     const recorded = [...byId.values()].filter((record) => record.type === "obligation-occurrence"
@@ -2455,23 +2446,24 @@ export function historicalScheduleOrigin(obligation, rule, byId, model, timezone
     if (start < 0) return recordedOrigin;
     for (const commit of commits.slice(start)) {
       const snapshot = reviewHistoricalWorkspace(context, commit);
-      const historicalRule = snapshot?.resources.find(({ id }) => id === base.id);
-      if (historicalRule?.status !== "active") continue;
-      const result = fromSnapshot(snapshot, historicalRule);
-      if (!result) continue;
-      const historicalObligation = snapshot.resources.find(({ id }) => id === obligation.id);
-      const historicalById = registerGovernedLookup(new Map(snapshot.resources.map((record) => [record.id, record])), snapshot);
+      const historicalRule = snapshot?.byId.get(base.id);
+      const historicalObligation = snapshot?.byId.get(obligation.id);
+      if (historicalRule?.status !== "active" || historicalObligation?.activityType !== obligation.activityType
+        || !sameCalendarClock(base, historicalRule, timezone)) continue;
+      const historicalById = registerGovernedLookup(snapshot.byId, snapshot);
       const controls = (historicalObligation.controlIds || []).map((id) => historicalById.get(id));
-      if (controls.some((control) => control?.type !== "control" || control.status !== "implemented" || !parseCalendarDate(control.effectiveOn))) continue;
+      if (controls.some((control) => control?.type !== "control" || control.status !== "implemented"
+        || !parseCalendarDate(control.effectiveOn) || control.effectiveOn > asOf)) continue;
+      const result = obligationScheduleRecurrence(historicalObligation, historicalRule, historicalById, model, timezone, new Set(), asOf, { historicalOrigin: false });
+      if (!result.activationDate || result.activationDate > asOf) continue;
       const operatingOn = [result.activationDate, ...controls.map(({ effectiveOn }) => effectiveOn)].sort().at(-1);
-      if (operatingOn > asOf) continue;
       if (obligationProgramStatus(historicalObligation, historicalById, operatingOn, model,
         timestampFromLocalDateTime(`${operatingOn}T23:59:59`, timezone)) === "accepted") {
         // A later frozen cutover window remains valid history, but cannot
         // erase an earlier independently proved, still-unfinished cycle.
         if (recordedOrigin && recordedOrigin.activationDate <= operatingOn) return recordedOrigin;
         return {
-          ...result, activationDate: operatingOn,
+          ...result, sourceCommit: snapshot.historicalCommit, activationDate: operatingOn,
           recurrence: historicalRule.recurrence?.anchorMode === "activation" ? { ...result.recurrence, anchorDate: operatingOn } : result.recurrence
         };
       }

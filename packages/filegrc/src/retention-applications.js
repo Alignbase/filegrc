@@ -224,8 +224,11 @@ export function retentionUseWasIndependentlyReviewed(loaded, use, programId) {
     if (!review) return false;
     const historical = loaded.root && /^[a-f0-9]{40}$/.test(review.scopeRevision || "") ? reviewHistoricalWorkspace(reviewHistoryContext(loaded.root, loaded), review.scopeRevision) : null;
     const program = historical?.resources.find(({ id }) => id === programId);
-    return Boolean(program && retentionUses(historical, program).some((prior) => prior.resource.id === use.resource.id && prior.informationTypeId === use.informationTypeId
-      && retentionApplicationScopeRevision(prior.resource, historical) === retentionApplicationScopeRevision(use.resource, loaded)));
+    if (!program) return false;
+    const priorUses = calculationMemo(historical, "independently-reviewed-retention-uses", [program], () =>
+      new Map(retentionUses(historical, program).map((prior) => [`${prior.resource.id}:${prior.informationTypeId}`, prior.resource])));
+    const prior = priorUses.get(`${use.resource.id}:${use.informationTypeId}`);
+    return Boolean(prior && retentionApplicationScopeRevision(prior, historical) === retentionApplicationScopeRevision(use.resource, loaded));
   });
 }
 export function applicationCoversUse(loaded, use, programId, ruleId = null) {

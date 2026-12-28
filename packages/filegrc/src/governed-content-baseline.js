@@ -105,6 +105,11 @@ function predecessorCoversScope(proposed, predecessor) {
 
 function historySnapshots(loaded, ids) {
   if (!loaded?.root || !loaded.resources) return [];
+  const key = ids?.size ? [...ids].sort().join("\0") : null;
+  return calculationMemo(loaded, "governed-history-snapshots", [key], () => uncachedHistorySnapshots(loaded, ids));
+}
+
+function uncachedHistorySnapshots(loaded, ids) {
   const context = reviewHistoryContext(loaded.root, loaded);
   let commits = reviewHistoryCommits(context);
   if (context.index?.available && ids?.size) {
@@ -213,9 +218,19 @@ export function governedContentBaseline(record, byId, asOf, model, options = {})
       }
     }
     if (!["active", "superseded", "retired"].includes(candidate.status)) return null;
-    const successors = [...byId.values()].filter((next) => next.type === candidate.type && next.supersedesId === candidate.id
-      && ["active", "superseded", "retired"].includes(next.status) && date(next.effectiveOn) && next.effectiveOn <= asOf
-      && !(operatingStart(next, model) > asOf));
+    const successorsByPredecessor = calculationMemo(byId, "governed-successors", [], () => {
+      const index = new Map();
+      for (const next of byId.values()) {
+        if (!governedTypes.has(next.type) || !next.supersedesId
+          || !["active", "superseded", "retired"].includes(next.status) || !date(next.effectiveOn)) continue;
+        const successors = index.get(next.supersedesId) || [];
+        successors.push(next);
+        index.set(next.supersedesId, successors);
+      }
+      return index;
+    });
+    const successors = (successorsByPredecessor.get(candidate.id) || []).filter((next) => next.type === candidate.type
+      && next.effectiveOn <= asOf && !(operatingStart(next, model) > asOf));
     if (successors.length > 1) return null;
     if (successors.length === 1) {
       if (seen.has(successors[0].id)) return null;
