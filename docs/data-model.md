@@ -1959,6 +1959,7 @@ Record Markdown: available when needed as an implicit companion file.
 | `lastReviewedOn` | date | No |  |
 | `ownerIds` | array of id | Yes | Owners Relation group: `accountable-party`. References: `person`, `team`, `appointment` |
 | `statusTransition` | object (`status-transition`) | Conditional | Required when `status` is one of `disabled`, `retired`. Allowed when `status` is one of `disabled`, `retired`. |
+| `reviewObligationId` | id | No | Bulk access review obligation References: `obligation` |
 | `reviewDueOn` | date | No | Next review due |
 | `nonExpiringRationale` | string | No | Non-expiring rationale |
 | `componentIds` | array of id | No | Components References: `component` |
