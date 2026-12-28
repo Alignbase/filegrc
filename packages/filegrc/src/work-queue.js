@@ -166,6 +166,53 @@ function shellArgument(value) {
 }
 
 
+function bulkServiceAccountReviews(records, byId, options) {
+  if (options.validationOk !== true) return new Map();
+  const { obligationPlan, asOf, model } = options;
+  if (String(model?.modelVersion) !== "13" || !obligationPlan) return new Map();
+  const obligationIds = new Set(records.flatMap(record =>
+    record.type === "service-account" && record.reviewObligationId ? [record.reviewObligationId] : []));
+  const latest = new Map();
+  for (const occurrence of records) {
+    const id = occurrence.obligationId;
+    if (occurrence.type !== "obligation-occurrence" || occurrence.status !== "reconciled"
+      || occurrence.programId !== options.program?.id || !obligationIds.has(id) || !occurrence.reconciledAt || occurrence.reconciledAt.slice(0, 10) > asOf) continue;
+    const obligation = byId.get(id);
+    const rule = byId.get(obligationPlan.effectiveRuleIds?.[id]);
+    if (obligationPlan.programStatuses?.[id] !== "accepted" || obligation?.activityType !== "access-review"
+      || rule?.recurrence?.mode !== "calendar") continue;
+    const previous = latest.get(id);
+    if (!previous || occurrence.coverage.startsOn > previous.coverage.startsOn
+      || (occurrence.coverage.startsOn === previous.coverage.startsOn && occurrence.reconciledAt > previous.reconciledAt)) {
+      latest.set(id, occurrence);
+    }
+  }
+  return new Map([...latest].map(([id, occurrence]) => {
+    const coveredAccounts = new Set();
+    for (const member of occurrence.members || []) {
+      if (member.disposition !== "expected" || member.result !== "passed") continue;
+      for (const reviewId of member.completionResourceIds || []) {
+        const review = byId.get(reviewId);
+        if (review?.type !== "access-review" || review.status !== "complete"
+          || !review.completedOn || review.completedOn > asOf) continue;
+        for (const decision of review.grantDecisions || []) {
+          const grant = byId.get(decision.accessGrantId);
+          if (decision.decision === "retain" && grant?.type === "access-grant" && grant.status === "active"
+            && byId.get(grant.subjectId)?.type === "service-account") coveredAccounts.add(grant.subjectId);
+        }
+        for (const source of review.sourceReconciliations || []) {
+          for (const account of source.accounts || []) {
+            if (account.disposition === "authorized" && account.authorizationKind === "service-account-inventory") {
+              coveredAccounts.add(account.subjectId);
+            }
+          }
+        }
+      }
+    }
+    return [id, coveredAccounts];
+  }));
+}
+
 // Shared source deadlines preserve the workflow's lifecycle and Program scope.
 // Action Items and Obligation occurrences remain owned by the obligation planner.
 export async function sourceDeadlineValidation(loaded) {
@@ -173,13 +220,15 @@ export async function sourceDeadlineValidation(loaded) {
   const byId = new Map(loaded.resources.map(record => [record.id, record]));
   // Most queues have no old dated proof. Do not load unrelated history merely
   // to confirm that no source deadline can be removed.
-  if (![...historical].some(id => byId.has(id) && firstDate(byId.get(id)))) return false;
+  if (!loaded.resources.some(record => record.type === "service-account" && record.reviewObligationId)
+    && ![...historical].some(id => byId.has(id) && firstDate(byId.get(id)))) return false;
   return (await validateWorkspace(loaded)).ok;
 }
 
 export function sourceDeadlineWorkItems(records, options) {
   const byId = new Map(records.map((record) => [record.id, record]));
   const items = [];
+  const bulkReviews = bulkServiceAccountReviews(records, byId, options);
   const historicalProofIds = supersededOperatingProofIds(records, options.validationOk === true);
   for (const record of records) {
     // The queue planner owns all Action Items, including filtered and terminal
@@ -188,6 +237,8 @@ export function sourceDeadlineWorkItems(records, options) {
     if (!recordBelongsToProgram(record, options.program, byId, options.model)) continue;
     const due = firstDate(record);
     if (!due) continue;
+    if (record.type === "service-account" && !record.expiresOn && due === record.reviewDueOn
+      && bulkReviews.get(record.reviewObligationId)?.has(record.id)) continue;
     const state = sourceWorkState(record, due, options.asOf);
     if (state === "complete" && !options.includeComplete) continue;
     items.push({
@@ -219,7 +270,7 @@ export function planWorkQueue(records, obligationPlan, options = {}) {
   const model = options.model || loadModel(obligationPlan.dataModelVersion);
   const program = options.program || resolveProgram({ resources: records, model, workspace: records.find((record) => record.type === "workspace") }, options.programId);
   const excludedSourceIds = new Set(obligationPlan.items.map((item) => item.actionItemId || item.occurrenceId || item.obligationId).filter(Boolean));
-  const sourceItems = sourceDeadlineWorkItems(records, { ...options, model, asOf, program, excludedSourceIds })
+  const sourceItems = sourceDeadlineWorkItems(records, { ...options, model, asOf, program, obligationPlan, excludedSourceIds })
     .filter((item) => !["canceled", "superseded", "not-applicable"].includes(item.state))
     .filter((item) => !obligationPlan.through || item.dueOn.slice(0, 10) <= obligationPlan.through)
     .map((item) => ({ ...item, status: item.state === "scheduled" ? "upcoming" : item.state,

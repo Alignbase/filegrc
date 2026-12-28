@@ -74,3 +74,37 @@ test("invalid blocked source records remain inspectable while model diagnostics 
   assert.equal(queue.items[0].blockingReason, "Blocked by Prerequisite review.");
   assert.deepEqual(queue.items[0].dependencies.map(x => x.id), [prerequisite.id]);
 });
+
+test("a verified bulk review replaces only the service-account reminders it covers", () => {
+  const serviceAccount = (id, fields = {}) => ({
+    id, type: "service-account", status: "active", systemIds: ["system-primary"],
+    reviewDueOn: "2026-07-11", reviewObligationId: "obligation-access", ...fields
+  });
+  const records = [program, serviceAccount("account-covered"), serviceAccount("account-unreviewed"),
+    serviceAccount("account-expiring", { expiresOn: "2026-07-12" }),
+    serviceAccount("account-standalone", { reviewObligationId: undefined }),
+    { id: "obligation-access", type: "obligation", activityType: "access-review" },
+    { id: "rule-access", type: "obligation-rule", recurrence: { mode: "calendar" } },
+    { id: "review-access", type: "access-review", status: "complete", completedOn: "2026-06-30",
+      sourceReconciliations: [{ accounts: ["account-covered", "account-expiring", "account-standalone"].map(subjectId => ({
+        subjectId, disposition: "authorized", authorizationKind: "service-account-inventory"
+      })) }] },
+    { id: "occurrence-access", type: "obligation-occurrence", programId: program.id, obligationId: "obligation-access",
+      status: "reconciled", reconciledAt: "2026-06-30T16:00:00Z", coverage: { startsOn: "2026-04-01", endsOn: "2026-06-30" },
+      members: [{ disposition: "expected", result: "passed", completionResourceIds: ["review-access"] }] }];
+  const obligationPlan = { ...plan([{ kind: "calendar", key: "next-access", obligationId: "obligation-access", status: "upcoming", dueWindowEnd: "2026-09-30" }]),
+    effectiveRuleIds: { "obligation-access": "rule-access" }, programStatuses: { "obligation-access": "accepted" } };
+  const options = { program, model, validationOk: true };
+  const reminders = (queue) => queue.items.filter(item => item.kind === "source-deadline").map(item => item.source.id).sort();
+
+  const queue = planWorkQueue(records, obligationPlan, options);
+  assert.deepEqual(reminders(queue), ["account-expiring", "account-standalone", "account-unreviewed"]);
+  assert.equal(queue.items.find(item => item.source?.id === "account-expiring").dueOn, "2026-07-12");
+  assert.ok(queue.items.some(item => item.key === "next-access"));
+  assert.ok(reminders(planWorkQueue(records, obligationPlan, { ...options, validationOk: false })).includes("account-covered"));
+  assert.ok(reminders(planWorkQueue(records, { ...obligationPlan, programStatuses: {} }, options)).includes("account-covered"));
+  assert.ok(reminders(planWorkQueue([...records, {
+    ...records.at(-1), id: "occurrence-access-new", reconciledAt: "2026-07-09T16:00:00Z",
+    coverage: { startsOn: "2026-07-01" }, members: []
+  }], obligationPlan, options)).includes("account-covered"));
+});

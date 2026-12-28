@@ -1265,7 +1265,7 @@ function buildWorkItems(records, obligationPlan, options) {
   const obligationSources = new Set(items
     .map((item) => item.source?.id)
     .filter(Boolean));
-  items.push(...sourceDeadlineWorkItems(records, { ...options, excludedSourceIds: obligationSources }));
+  items.push(...sourceDeadlineWorkItems(records, { ...options, obligationPlan, excludedSourceIds: obligationSources }));
   return uniqueByKey(items);
 }
 

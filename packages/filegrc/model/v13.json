@@ -1083,6 +1083,14 @@
             ]
           }
         },
+        "reviewObligationId": {
+          "type": "id",
+          "relation": [
+            "obligation"
+          ],
+          "label": "Bulk access review obligation",
+          "description": "A recurring access review that governs this identity. Keep an individual fallback date until a completed review explicitly accounts for this identity. Expiry remains separate."
+        },
         "reviewDueOn": {
           "type": "date",
           "label": "Next review due"
