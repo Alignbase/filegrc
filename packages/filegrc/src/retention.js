@@ -434,26 +434,39 @@ function historicallyEquivalentReviewSourceUncached(loaded, id, stored, current,
     for (const sourceId of entry.record.sourceResourceIds || []) visit(sourceId);
   };
   if (relevantPaths) visit(id);
+  const eligible = (commit) => !relevantPaths || [...(index.fileChangesByCommit.get(commit)?.keys() || [])]
+    .some((path) => relevantPaths.has(path) || path.endsWith(".md"));
+  const proven = index?.available ? calculationMemo(index, "proven-historical-review-sources",
+    [id, stored, current, reviewerSourceKey(reviewer)], () => new Set()) : new Set();
+  // Reuse successful comparisons against immutable commits only when the
+  // commit still qualifies for this source graph.
+  for (const commit of proven) if (eligible(commit)) return true;
   for (const commit of prioritizeReviewCommits(context, "content", stored, [...reviewHistoryCommits(context)].reverse())) {
-    const changed = index?.available ? index.fileChangesByCommit.get(commit) : null;
-    if (relevantPaths && ![...changed.keys()].some((path) => relevantPaths.has(path) || path.endsWith(".md"))) continue;
+    if (!eligible(commit)) continue;
     const snapshot = reviewHistoricalWorkspace(context, commit);
-    if (!snapshot?.entries.some(({ record }) => record.id === id)) continue;
-    const semantic = resourceReviewRevisionsSync(snapshot, [id], "legacy", false, commit, reviewer).get(id);
-    if (!revisionsMatch("content", semantic, current)) continue;
-    // A row may narrow a source to its retention facts or a named Markdown
-    // section. Accept its old binding only when those facts still match the
-    // committed source that supplied the binding.
-    const prior = resourceReviewRevisionsSync(snapshot, [id], "legacy", false, commit, reviewer, false).get(id);
-    if (revisionsMatch("content", stored, prior)) return true;
-    for (const lifecycleNeutral of [true, false]) {
-      const original = resourceReviewRevisionsSync(snapshot, [id], "legacy", false, commit, null, lifecycleNeutral).get(id);
-      if (revisionsMatch("content", stored, original)) return true;
-    }
-    for (const scopeHashInput of ["legacy", "digest"]) {
-      const legacy = resourceReviewRevisionsSync(snapshot, [id], scopeHashInput, true, commit).get(id);
-      if (revisionsMatch("content", stored, legacy)) return true;
-    }
+    if (!historicalSourceMatches(snapshot, id, stored, current, commit, reviewer)) continue;
+    proven.add(commit);
+    return true;
+  }
+  return false;
+}
+
+function historicalSourceMatches(snapshot, id, stored, current, commit, reviewer) {
+  if (!snapshot?.byId.has(id)) return false;
+  const semantic = resourceReviewRevisionsSync(snapshot, [id], "legacy", false, commit, reviewer).get(id);
+  if (!revisionsMatch("content", semantic, current)) return false;
+  // A row may narrow a source to its retention facts or a named Markdown
+  // section. Accept its old binding only when those facts still match the
+  // committed source that supplied the binding.
+  const prior = resourceReviewRevisionsSync(snapshot, [id], "legacy", false, commit, reviewer, false).get(id);
+  if (revisionsMatch("content", stored, prior)) return true;
+  for (const lifecycleNeutral of [true, false]) {
+    const original = resourceReviewRevisionsSync(snapshot, [id], "legacy", false, commit, null, lifecycleNeutral).get(id);
+    if (revisionsMatch("content", stored, original)) return true;
+  }
+  for (const scopeHashInput of ["legacy", "digest"]) {
+    const legacy = resourceReviewRevisionsSync(snapshot, [id], scopeHashInput, true, commit).get(id);
+    if (revisionsMatch("content", stored, legacy)) return true;
   }
   return false;
 }
@@ -807,12 +820,13 @@ export function retentionSystemUses(uses) {
 
 export function nearDuplicateInformationTypes(records) {
   const types = records.filter((record) => record.type === "information-type" && !["retired", "superseded"].includes(record.status));
+  const titles = types.map((record) => normalize(record.title));
   const pairs = [];
   for (let leftIndex = 0; leftIndex < types.length; leftIndex += 1) {
     for (let rightIndex = leftIndex + 1; rightIndex < types.length; rightIndex += 1) {
       const left = types[leftIndex];
       const right = types[rightIndex];
-      const score = similarity(normalize(left.title), normalize(right.title));
+      const score = similarity(titles[leftIndex], titles[rightIndex]);
       if (score >= 0.8) pairs.push({ leftId: left.id, rightId: right.id, score });
     }
   }
@@ -924,8 +938,9 @@ function normalize(value) {
 
 function similarity(left, right) {
   if (!left.size || !right.size) return 0;
-  const intersection = [...left].filter((word) => right.has(word)).length;
-  return Number((intersection / new Set([...left, ...right]).size).toFixed(2));
+  let intersection = 0;
+  for (const word of left) if (right.has(word)) intersection += 1;
+  return Number((intersection / (left.size + right.size - intersection)).toFixed(2));
 }
 
 function readinessItem(id, status, title, message, resource = {}, details = {}) {

@@ -1,7 +1,7 @@
 import { governedContentBaseline, governedApprovalContentMatches, governedContentSource, governedMarkdownSource, governedContentHasOperatingHistory, registerGovernedLookup } from "./governed-content-baseline.js";
 import { recordBelongsToProgram, recordProgramRelationships } from "./program.js";
 import { assessCollectionReview } from "./collection-review.js";
-import { reviewHistoryContext } from "./historical-workspace.js";
+import { indexedReviewSource, reviewHistoryContext } from "./historical-workspace.js";
 import { resourceDataPath } from "./resource-markdown.js";
 import { calculationMemo } from "./calculation-cache.js";
 import { modelSupports } from "../model/index.js";
@@ -42,7 +42,8 @@ export function retentionScheduleOperatingProofMatches(loaded, record, asOf = cu
       lineage.add(item.id); pending.add(item.id); changed = true;
     }
   }
-  const source = calculationMemo(loaded.entries || loaded.resources, "operating-proof-source-context", [], () => ({
+  // An indexed snapshot already binds the exact source files at its commit.
+  const source = indexedReviewSource(loaded) ? { revision: null, files: [] } : calculationMemo(loaded.entries || loaded.resources, "operating-proof-source-context", [], () => ({
     revision: calculateRevision("content", JSON.stringify(loaded.entries?.map((entry) => [entry.record.id, entry.source || null, entry.reviewCommit || null])
       || loaded.resources)),
     files: loaded.entries?.filter((entry) => entry.reviewFiles).map((entry) => entry.reviewFiles) || []
