@@ -45,6 +45,11 @@ export function assessCollectionReview(loaded, resourceType, options = {}) {
     assessCollectionReviewUncached(loaded, resourceType, options)));
 }
 
+export function collectionReviewIsComplete(loaded, resourceType, programId) {
+  return withAssessmentCache(() => calculationMemo(loaded, "collection-review-complete", [resourceType, programId], () =>
+    assessCollectionReviewUncached(loaded, resourceType, { programId, completeOnly: true }).complete));
+}
+
 function assessCollectionReviewUncached(loaded, resourceType, options) {
   const configuration = loaded.model.collectionReviews?.[resourceType];
   if (!configuration) return null;
@@ -68,10 +73,6 @@ function assessCollectionReviewUncached(loaded, resourceType, options) {
   const authoritativeSourceId = review?.decision === "externally-managed"
     ? review.authoritativeComponentId || review.authoritativeSystemId
     : null;
-  const currentRevision = collectionRevision(loaded, resourceType, {
-    programId: program.id,
-    authoritativeSourceId
-  });
   const allowedDecisions = configuration.decisions || ["complete"];
   const temporalReview = !modelSupports(loaded.model, "temporal-collection-reviews") || Boolean(
     review?.coverage?.kind === "as-of"
@@ -89,6 +90,33 @@ function assessCollectionReviewUncached(loaded, resourceType, options) {
   const allowsEmptyCollection = allowedDecisions.some((decision) => (
     decision === "zero-population" || decision === "externally-managed"
   ));
+  const scheduleConflicts = resourceType === "obligation" ? scheduleReviewerConflicts(loaded, program) : [];
+  const scheduleConflictIds = new Set(scheduleConflicts);
+  const reviewerEligibility = resourceType === "obligation"
+    ? { reviewerConflictIds: scheduleConflicts, eligibleReviewerIds: resourceIndex(loaded.resources).ofType("person").filter(({ status }) => status === "active").map(({ id }) => id).filter((id) => !scheduleConflictIds.has(id)) }
+    : resourceType === "control"
+    ? assessControlReviewers(loaded, records)
+    : resourceType === "retention-schedule-item" && modelSupports(loaded.model, "retention-schedule-approval")
+      ? assessRetentionScheduleReviewers(loaded, records)
+      : null;
+  const reviewerConflicts = resourceType === "control" && Number(loaded.model.modelVersion) >= 11 && review
+    ? reviewedControlConflictIds(loaded, review)
+    : reviewerEligibility?.reviewerConflictIds || [];
+  const reviewersEligible = !reviewerEligibility || Boolean(
+    review?.reviewedByIds?.length
+    && review.reviewedByIds.every((id) => (
+      personWasActiveOn(loaded.resources.find((record) => record.id === id), review.reviewedOn)
+      && !reviewerConflicts.includes(id)
+    ))
+  );
+  const reviewScopeMatches = !workspaceWideRetentionReview
+    || sameIds(review?.scopeResourceIds, retentionScope.programIds);
+  if (options.completeOnly && !(review?.status === "active" && allowedDecisions.includes(review.decision)
+    && temporalReview && scheduleTemporalReview && reviewScopeMatches && reviewersEligible)) return { complete: false };
+  const currentRevision = collectionRevision(loaded, resourceType, {
+    programId: program.id,
+    authoritativeSourceId
+  });
   const revisionMatches = collectionReviewDecisionMatches(
     loaded,
     resourceType,
@@ -100,15 +128,7 @@ function assessCollectionReviewUncached(loaded, resourceType, options) {
       currentRevision
     }
   );
-  const scheduleConflicts = resourceType === "obligation" ? scheduleReviewerConflicts(loaded, program) : [];
-  const scheduleConflictIds = new Set(scheduleConflicts);
-  const reviewerEligibility = resourceType === "obligation"
-    ? { reviewerConflictIds: scheduleConflicts, eligibleReviewerIds: resourceIndex(loaded.resources).ofType("person").filter(({ status }) => status === "active").map(({ id }) => id).filter((id) => !scheduleConflictIds.has(id)) }
-    : resourceType === "control"
-    ? assessControlReviewers(loaded, records)
-    : resourceType === "retention-schedule-item" && modelSupports(loaded.model, "retention-schedule-approval")
-      ? assessRetentionScheduleReviewers(loaded, records)
-      : null;
+  if (options.completeOnly && !revisionMatches) return { complete: false };
   const approvalBasis = resourceType === "obligation" && review?.scopeRevision
     ? reviewHistoricalWorkspace(reviewHistoryContext(loaded.root, loaded), review.scopeRevision) : null;
   const changeAssessment = approvalBasis ? assessedApprovalProjection(loaded, approvalBasis, review) : { loaded, assessments: [] };
@@ -122,24 +142,12 @@ function assessCollectionReviewUncached(loaded, resourceType, options) {
         approvalReview: review?.status === "active" ? review : null
       })
     : [];
-  const proposalIssues = resourceType === "retention-schedule-item" && modelSupports(loaded.model, "retention-schedule-approval")
+  const proposalIssues = !options.completeOnly && resourceType === "retention-schedule-item" && modelSupports(loaded.model, "retention-schedule-approval")
     ? retentionScheduleApprovalIssues(loaded, retentionScope, records, {
         informationTypesReviewed: retentionScope.programIds.every((id) => assessCollectionReview(loaded, "information-type", { programId: id }).complete)
       }) : null;
   const recordProposals = collectionRecordProposals(loaded, resourceType, records, program);
   const incompleteRecordProposals = recordProposals.filter(({ complete: ready }) => !ready);
-  const reviewerConflicts = resourceType === "control" && Number(loaded.model.modelVersion) >= 11 && review
-    ? reviewedControlConflictIds(loaded, review)
-    : reviewerEligibility?.reviewerConflictIds || [];
-  const reviewersEligible = !reviewerEligibility || Boolean(
-    review?.reviewedByIds?.length
-    && review.reviewedByIds.every((id) => (
-      personWasActiveOn(loaded.resources.find((record) => record.id === id), review.reviewedOn)
-      && !reviewerConflicts.includes(id)
-    ))
-  );
-  const reviewScopeMatches = !workspaceWideRetentionReview
-    || sameIds(review?.scopeResourceIds, retentionScope.programIds);
   const complete = Boolean(
     review?.status === "active"
     && allowedDecisions.includes(review.decision)
@@ -152,6 +160,7 @@ function assessCollectionReviewUncached(loaded, resourceType, options) {
       || !incompleteRecordProposals.length)
     && !approvalIssues.length
   );
+  if (options.completeOnly) return { complete };
   const stale = Boolean(
     review?.status === "active"
     && review.collectionRevision

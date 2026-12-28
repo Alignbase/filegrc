@@ -4,7 +4,7 @@ import { withAssessmentCache, calculationMemo } from "./calculation-cache.js";
 import { registerGovernedLookup, governedLookupWorkspace, governedContentBaseline, governedContentOperatingOrigin } from "./governed-content-baseline.js";
 import { reviewHistoryContext, reviewHistoricalWorkspace } from "./historical-workspace.js";
 import { recordedCorrectionPopulation, currentSnapshotPopulation, samePopulation } from "./obligation-snapshot.js";
-import { getGitSummary, isDataHistoryAncestor } from "./git.js";
+import { getGitSummary, isDataHistoryAncestor, withAssessmentGitCache } from "./git.js";
 import { populationCutoffDate, populationIsFinal, wholePeriodCoverage, completionCoversRequiredPeriod, requiredPeriodIsFinal, wholePeriodOccurrenceWindowIssue } from "./obligation-timing.js";
 import { occurrenceSelectorPopulation } from "./obligation-population.js";
 import { occurrenceCompletionContext } from "./obligation-completion-context.js";
@@ -79,7 +79,7 @@ const SCAFFOLDED_COMPLETION_TYPES = new Set([
 ]);
 
 export function planObligations(resources, options = {}) {
-  return withAssessmentCache(() => planObligationsUncached(resources, options));
+  return withAssessmentGitCache(() => withAssessmentCache(() => planObligationsUncached(resources, options)));
 }
 
 function planObligationsUncached(resources, options) {
@@ -131,9 +131,7 @@ function planObligationsUncached(resources, options) {
     && (!options[CONTINUITY_RULE_PLAN] || record.id === options[CONTINUITY_RULE_PLAN].obligationId)
     && (!options[INITIAL_WINDOW_PLAN] || record.id === options[INITIAL_WINDOW_PLAN].obligationId)
   ));
-  const programStatusByObligationId = new Map(obligations.map((obligation) => [
-    obligation.id, obligationProgramStatus(obligation, byId, asOf, model, now)
-  ]));
+  const programStatusByObligationId = new Map();
   if (obligations.length > MAX_PLANNED_ITEMS) {
     throw new Error(`The obligation query must be narrowed; it includes more than ${MAX_PLANNED_ITEMS.toLocaleString("en-US")} active obligations.`);
   }
@@ -162,12 +160,14 @@ function planObligationsUncached(resources, options) {
       : null;
     let rule = planningRule;
     let schedule = rule || obligation;
+    const eventType = schedule.recurrence?.mode === "event" ? schedule.recurrence.eventType : null;
+    if (options.eventsOnly && !eventType) continue;
     const activity = obligationActivity(model, obligation);
     const expectedCompletionTypes = activity.completionResourceTypes;
-    const programStatus = programStatusByObligationId.get(obligation.id);
+    const programStatus = obligationProgramStatus(obligation, byId, asOf, model, now);
+    programStatusByObligationId.set(obligation.id, programStatus);
     const programBlocker = programStatus === "proposed" ? obligationProgramBlocker(obligation, byId, asOf, model, now) : null;
-    if (schedule.recurrence?.mode === "event" && schedule.recurrence.eventType) {
-      const eventType = schedule.recurrence.eventType;
+    if (eventType) {
       const group = triggerGroups.get(eventType) ?? {
         eventType,
         title: model.policyEvents?.[eventType]?.title || humanize(eventType),
@@ -398,7 +398,7 @@ function planObligationsUncached(resources, options) {
   }
 
   for (const occurrence of records.filter((record) => (
-    record.type === "obligation-occurrence"
+    !options.eventsOnly && record.type === "obligation-occurrence"
     && record.status !== "superseded"
     && (!program?.id || !record.programId || record.programId === program.id)
   ))) {
@@ -488,7 +488,7 @@ function planObligationsUncached(resources, options) {
   // Keeping an old window is distinct from inheriting its recurrence clock.
   // A changed cadence may start new work, but cannot erase an unrecorded,
   // unfinished window that management explicitly chose to keep.
-  if (!options[CONTINUITY_RULE_PLAN] && !options[INITIAL_WINDOW_PLAN]) for (const obligation of obligations) {
+  if (!options.eventsOnly && !options[CONTINUITY_RULE_PLAN] && !options[INITIAL_WINDOW_PLAN]) for (const obligation of obligations) {
     let successor = obligationRule(obligation, byId, { now });
     const seen = new Set();
     while (["keep-open-window", "correct-open-window"].includes(successor?.cutoverDecision) && !seen.has(successor.id)) {
