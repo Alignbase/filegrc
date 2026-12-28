@@ -214,8 +214,9 @@ function retentionApplicationIssuesUncached(loaded, record, { includeStale = tru
   }
   return issues;
 }
-export function currentRetentionApplications(loaded) {
-  return calculationMemo(loaded, "current-retention-applications", [], () => loaded.resources.filter((record) => record.type === "retention-application" && record.status === "active" && !retentionApplicationIssues(loaded, record).length));
+function activeRetentionApplications(loaded) {
+  return calculationMemo(loaded, "active-retention-applications", [], () =>
+    loaded.resources.filter((record) => record.type === "retention-application" && record.status === "active"));
 }
 export function retentionUseWasIndependentlyReviewed(loaded, use, programId) {
   if (!loaded.model.resources["retention-application"]) return true;
@@ -232,8 +233,10 @@ export function retentionUseWasIndependentlyReviewed(loaded, use, programId) {
   });
 }
 export function applicationCoversUse(loaded, use, programId, ruleId = null) {
-  return currentRetentionApplications(loaded).some((record) => record.programId === programId && (!ruleId || record.ruleId === ruleId)
-    && record.scopeResourceIds.includes(use.resource.id) && record.informationTypeIds.includes(use.informationTypeId));
+  return activeRetentionApplications(loaded).some((record) => record.programId === programId && (!ruleId || record.ruleId === ruleId)
+    && Array.isArray(record.scopeResourceIds) && record.scopeResourceIds.includes(use.resource.id)
+    && Array.isArray(record.informationTypeIds) && record.informationTypeIds.includes(use.informationTypeId)
+    && calculationMemo(loaded, "current-retention-application", [record], () => !retentionApplicationIssues(loaded, record).length));
 }
 export function scaffoldRetentionApplication(input, ruleId) {
   return withAssessmentCache(() => scaffoldRetentionApplicationUncached(input, ruleId));

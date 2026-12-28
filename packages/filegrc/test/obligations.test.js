@@ -596,6 +596,15 @@ test("includes proposed obligation records as visible but unavailable starter wo
   assert.equal(plan.triggers.length, 1);
   assert.equal(plan.triggers[0].eventType, "person-started");
   assert.equal(plan.triggers[0].programStatus, "proposed");
+
+  const events = planObligations([ACTIVE_OWNER, calendarObligation, eventObligation], {
+    asOf: "2026-01-15",
+    through: "2026-01-31",
+    eventsOnly: true
+  });
+  assert.deepEqual(events.triggers, plan.triggers);
+  assert.deepEqual(events.eventRuns, plan.eventRuns);
+  assert.deepEqual(events.calendarItems, []);
 });
 
 test("names the governed Document that keeps an event dormant before cutover", () => {

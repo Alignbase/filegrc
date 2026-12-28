@@ -1,6 +1,6 @@
 import { governedContentBaseline, governedApprovalContentMatches, governedContentSource, governedMarkdownSource, governedContentHasOperatingHistory, registerGovernedLookup } from "./governed-content-baseline.js";
 import { recordBelongsToProgram, recordProgramRelationships } from "./program.js";
-import { assessCollectionReview } from "./collection-review.js";
+import { collectionReviewIsComplete } from "./collection-review.js";
 import { indexedReviewSource, reviewHistoryContext } from "./historical-workspace.js";
 import { resourceDataPath } from "./resource-markdown.js";
 import { calculationMemo } from "./calculation-cache.js";
@@ -71,7 +71,7 @@ function calculateOperatingScheduleProof(loaded, record, pending) {
       if (!owners.length || owners.length > 1 && ![scope.programIds, scope.controlIds, scope.systemIds, scope.policyIds].some((ids) => ids.length)) return false;
       if (scope.programIds.some((id) => !owners.some((program) => program.id === id))
         || scope.controlIds.some((id) => !owners.some((program) => (program.controlIds || []).includes(id)))) return false;
-      return owners.every((program) => Boolean(assessCollectionReview(input, "retention-schedule-item", { programId: program.id })?.complete));
+      return owners.every((program) => collectionReviewIsComplete(input, "retention-schedule-item", program.id));
     } finally { if (input !== loaded) operatingProofCalculations.delete(input.resources); }
   } finally { operatingProofCalculations.delete(loaded.resources); }
 }
@@ -148,9 +148,9 @@ export function retentionScheduleApprovalIssues(loaded, program, rows, options =
     loaded,
     activeRows.flatMap((row) => retentionReviewResourceIds(row, loaded))
   );
-  const incomplete = activeRows.filter((row) => !retentionRuleIsCurrent(row, revisions, byId, loaded));
-  if (incomplete.length) {
-    issues.push(issue("incomplete-retention-schedule-row", `Complete the retention decisions before approving the schedule revision: ${incomplete[0].title}.`, incomplete[0].id));
+  const incomplete = activeRows.find((row) => !retentionRuleIsCurrent(row, revisions, byId, loaded));
+  if (incomplete) {
+    issues.push(issue("incomplete-retention-schedule-row", `Complete the retention decisions before approving the schedule revision: ${incomplete.title}.`, incomplete.id));
   }
   const proposedRows = rows.filter(rowProposesCoverage);
   const scopedPrograms = program.programIds
@@ -158,10 +158,10 @@ export function retentionScheduleApprovalIssues(loaded, program, rows, options =
     : [program];
   const uncovered = scopedPrograms.flatMap((candidate) => (
     retentionUses(loaded, candidate).map((use) => ({ ...use, programId: candidate.id }))
-  )).find((use) => !applicationCoversUse(loaded, use, use.programId) && (!proposedRows.some((row) => (
+  )).find((use) => (!proposedRows.some((row) => (
     (row.informationTypeIds || []).includes(use.informationTypeId)
     && ((row.scopeResourceIds || []).includes(use.resource.id) || (row.scopeResourceIds || []).includes(use.programId))
-  )) || options.approvalReview && !retentionUseWasIndependentlyReviewed(loaded, use, use.programId)));
+  )) || options.approvalReview && !retentionUseWasIndependentlyReviewed(loaded, use, use.programId)) && !applicationCoversUse(loaded, use, use.programId));
   if (uncovered) {
     issues.push(issue(
       "uncovered-retention-information-use",
