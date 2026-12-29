@@ -202,6 +202,8 @@ function historicalEdition(record, byId, asOf, model, options) {
       // Schedule proposals can be committed while the previous edition is
       // active. Find its approved content without crossing another cutover.
       if (edition.status !== "active" || edition.documentKind !== "schedule" || edition.workflowScope !== "program") return null;
+      if (!proposedSchedule && (record.status !== "approved" || !governedApprovalContentMatches(loaded, record)
+        || !retentionScheduleOperatingProofMatches(loaded, record, asOf))) return null;
       proposedSchedule ??= { source, commit };
       continue;
     }
