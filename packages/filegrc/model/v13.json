@@ -2031,6 +2031,14 @@
           "items": "id",
           "relationGroup": "evidence-source-record"
         },
+        "populationFilePath": {
+          "type": "string",
+          "label": "Population rows attachment",
+          "description": "The fixed CSV or JSON row export to sample when this Evidence record has multiple data attachments.",
+          "allowedWhen": {
+            "artifactKind": "population-export"
+          }
+        },
         "filePaths": {
           "type": "array",
           "items": "data-path",
@@ -7311,6 +7319,11 @@
           "relation": [
             "audit"
           ]
+        },
+        "populationKey": {
+          "type": "string",
+          "label": "Source query key",
+          "description": "Stable label that distinguishes multiple populations of this kind from one source. Preserve it on corrections."
         },
         "populationKind": {
           "type": "string",

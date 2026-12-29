@@ -1441,37 +1441,43 @@ function populationsStage(audit, records, byId, model) {
     model.auditReadiness?.populationTemplates || [],
     populations
   );
-  const items = templates.map((template) => {
-    const population = populations.find((record) => record.populationKind === template.kind);
-    const result = populationResult(population, audit, byId);
-    const preparationComplete = populationPreparationComplete(population, audit);
-    return item(
-      `population-${template.kind}`,
-      result.status,
-      template.title,
-      result.message || `Use ${template.sourcePrompt} as the starting point, then record the exact authoritative source.`,
-      population || { type: "audit-population" },
-      {
-        progressUnits: population?.status === "not-applicable" ? [
-          {
-            id: `population-${template.kind}-applicability`,
-            status: result.status,
-            title: `${template.title} applicability decision`
-          }
-        ] : [
-          {
-            id: `population-${template.kind}-preparation`,
-            status: preparationComplete ? "complete" : "action",
-            title: `${template.title} preparation`
-          },
-          {
-            id: `population-${template.kind}-conclusion`,
-            status: result.status === "complete" ? "complete" : preparationComplete ? "action" : "blocked",
-            title: `${template.title} reconciliation conclusion`
-          }
-        ]
-      }
-    );
+  const kinds = new Set(templates.map(({ kind }) => kind));
+  const custom = [...new Set(populations.map(({ populationKind }) => populationKind))]
+    .filter((kind) => !kinds.has(kind)).map((kind) => ({ kind, title: kind }));
+  const items = [...templates, ...custom].flatMap((template) => {
+    const matching = populations.filter((record) => record.populationKind === template.kind);
+    return (matching.length ? matching : [null]).map((population, index) => {
+      const key = index === 0 ? template.kind : population.id;
+      const result = populationResult(population, audit, byId);
+      const preparationComplete = populationPreparationComplete(population, audit);
+      return item(
+        `population-${key}`,
+        result.status,
+        population?.title || template.title,
+        result.message || `Use ${template.sourcePrompt} as the starting point, then record the exact authoritative source.`,
+        population || { type: "audit-population" },
+        {
+          progressUnits: population?.status === "not-applicable" ? [
+            {
+              id: `population-${key}-applicability`,
+              status: result.status,
+              title: `${template.title} applicability decision`
+            }
+          ] : [
+            {
+              id: `population-${key}-preparation`,
+              status: preparationComplete ? "complete" : "action",
+              title: `${template.title} preparation`
+            },
+            {
+              id: `population-${key}-conclusion`,
+              status: result.status === "complete" ? "complete" : preparationComplete ? "action" : "blocked",
+              title: `${template.title} reconciliation conclusion`
+            }
+          ]
+        }
+      );
+    });
   });
   return stage(
     "populations",

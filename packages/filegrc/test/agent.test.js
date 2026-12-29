@@ -112,6 +112,8 @@ test("agent guides and scaffolds cover every resource type from the model", asyn
     "reviewCollection",
     "trigger",
     "evidencePacket",
+    "importEvidence",
+    "auditSupplement",
     "get",
     "references",
     "previewMutation",

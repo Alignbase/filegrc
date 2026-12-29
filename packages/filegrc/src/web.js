@@ -3485,10 +3485,11 @@ function renderAuditPacket(main, params = new URLSearchParams()) {
     ["Policy work", queueState().counts.overdue ? queueState().counts.overdue + " overdue" : queueState().counts.blocked ? queueState().counts.blocked + " blocked" : queueState().counts.due ? queueState().counts.due + " due" : queueState().counts.proposed ? queueState().counts.proposed + " proposals" : "No work due", "#/stage/run", queueState().counts.overdue || queueState().counts.blocked ? "bad" : queueState().counts.due ? "warn" : queueState().counts.proposed ? "neutral" : "good"]
   ];
   const evidencePaths = '<section class="panel audit-evidence-paths"><div class="panel-head"><div><p class="kicker">Evidence workflow</p><h3>Review both evidence paths</h3><p>Use the formal audit date or period. Each selected control may need one or both paths.</p></div></div><div class="audit-evidence-path-grid"><a href="#/stage/run"><span class="step-label">filegrc Evidence</span><h4>Review operating records</h4><p>Confirm the applicable Step 4 records are complete and linked to their Controls.</p></a><a href="#/resources/evidence"><span class="step-label">Evidence Artifacts</span><h4>Review imported or referenced proof</h4><p>Confirm each artifact is fixed, substantively reviewed, and linked to its source Component and Controls. The collector may review it unless independence is specifically required.</p></a></div></section>';
+  const screenshotField = '<button class="button" type="button" id="packet-choose-screenshots">Choose screenshots</button><label id="packet-screenshot-field" hidden><span>Screenshots in PDF <small>up to five</small></span><select name="screenshots" multiple size="4"></select></label>';
   const dateFields = typeOne
     ? '<label><span>As-of date</span><input type="date" name="start" required value="' + esc(start) + '"></label>'
     : '<label><span>Period start</span><input type="date" name="start" required value="' + esc(start) + '"></label><label><span>Period end</span><input type="date" name="end" required value="' + esc(end) + '"></label>';
-  main.innerHTML = '<div class="page audit-packet-page"><div class="page-intro"><div><p class="kicker">Audit evidence and packet</p><h2>Prepare Fieldwork</h2><p>Review fieldwork readiness, then build the evidence packet for the agreed audit date or period.</p></div></div><section class="packet-preflight" aria-label="Packet readiness">' + preflight.map(([label, value, href, tone]) => '<a href="' + href + '"><span class="status-dot ' + tone + '"></span><span><small>' + esc(label) + '</small><strong>' + esc(value) + '</strong></span></a>').join("") + '</section>' + evidencePaths + renderAuditPreparation(preparation) + '<section class="panel packet-builder"><div class="panel-head"><div><p class="kicker">Evidence delivery</p><h3>' + (typeOne ? "Build the As-of Packet" : "Build the Period Packet") + '</h3></div></div><form id="packet-form">' + dateFields + '<label><span>Audit <small>required for delivery</small></span><select name="auditId"><option value="">Draft Without Audit Scope</option>' + audits.map(({ record }) => '<option value="' + esc(record.id) + '" ' + (record.id === selected?.id ? "selected" : "") + '>' + esc(record.title) + '</option>').join("") + '</select></label><button class="button primary" type="submit" ' + (state.readOnly ? "disabled" : "") + '>' + (draft ? "Generate draft" : "Generate packet") + '</button></form><p class="packet-note">' + (state.readOnly ? "Packet generation requires the local writable renderer or the CLI." : draft ? "Drafts expose coverage gaps now. Commit a clean revision and select an audit record before delivery." : "The packet is derived under .filegrc/ and bound to the selected audit and current Git revision. filegrc checks preparation and integrity; the engagement team determines evidence sufficiency.") + '</p><div class="dialog-error" role="alert"></div></section><div id="packet-results"></div></div>';
+  main.innerHTML = '<div class="page audit-packet-page"><div class="page-intro"><div><p class="kicker">Audit evidence and packet</p><h2>Prepare Fieldwork</h2><p>Review fieldwork readiness, then build the evidence packet for the agreed audit date or period.</p></div></div><section class="packet-preflight" aria-label="Packet readiness">' + preflight.map(([label, value, href, tone]) => '<a href="' + href + '"><span class="status-dot ' + tone + '"></span><span><small>' + esc(label) + '</small><strong>' + esc(value) + '</strong></span></a>').join("") + '</section>' + evidencePaths + renderAuditPreparation(preparation) + '<section class="panel packet-builder"><div class="panel-head"><div><p class="kicker">Evidence delivery</p><h3>' + (typeOne ? "Build the As-of Packet" : "Build the Period Packet") + '</h3></div></div><form id="packet-form">' + dateFields + '<label><span>Audit <small>required for delivery</small></span><select name="auditId"><option value="">Draft Without Audit Scope</option>' + audits.map(({ record }) => '<option value="' + esc(record.id) + '" ' + (record.id === selected?.id ? "selected" : "") + '>' + esc(record.title) + '</option>').join("") + '</select></label><label><span>Packet purpose</span><select name="purpose"><option value="fieldwork">Fieldwork</option><option value="closing">Closing archive</option></select></label><label><span>Export PDF</span><input type="checkbox" name="pdf"></label>' + screenshotField + '<button class="button primary" type="submit" ' + (state.readOnly ? "disabled" : "") + '>' + (draft ? "Generate draft" : "Generate packet") + '</button></form><p class="packet-note">' + (state.readOnly ? "Packet generation requires the local writable renderer or the CLI." : draft ? "Drafts expose coverage gaps now. Commit a clean revision and select an audit record before delivery." : "The packet is derived under .filegrc/ and bound to the selected audit and current Git revision. filegrc checks preparation and integrity; the engagement team determines evidence sufficiency.") + '</p><div class="dialog-error" role="alert"></div></section><div id="packet-results"></div></div>';
   main.querySelector('select[name="auditId"]').addEventListener("change", (event) => {
     const next = event.currentTarget.value;
     location.hash = "#/audit-packet" + (next ? "?auditId=" + encodeURIComponent(next) : "");
@@ -3512,6 +3513,47 @@ function renderAuditPacket(main, params = new URLSearchParams()) {
       setButtonBusy(button, false);
     }
   });
+  const packetForm = main.querySelector("#packet-form");
+  const screenshotButton = main.querySelector("#packet-choose-screenshots");
+  let screenshotLookup = 0;
+  function resetScreenshots() {
+    screenshotLookup++;
+    packetForm.elements.screenshots.replaceChildren();
+    main.querySelector("#packet-screenshot-field").hidden = true;
+    setButtonBusy(screenshotButton, false);
+  }
+  for (const field of [packetForm.elements.start, packetForm.elements.end].filter(Boolean)) {
+    field.addEventListener("change", resetScreenshots);
+  }
+  screenshotButton.addEventListener("click", async () => {
+    if (!packetForm.reportValidity()) return;
+    const current = ++screenshotLookup;
+    const error = main.querySelector(".dialog-error");
+    error.textContent = "";
+    setButtonBusy(screenshotButton, true, "Finding screenshots…");
+    try {
+      const query = new URLSearchParams({
+        screenshots: "true",
+        start: packetForm.elements.start.value,
+        end: packetForm.elements.end?.value || packetForm.elements.start.value,
+        auditId: packetForm.elements.auditId.value,
+        programId: state.selectedProgramId || ""
+      });
+      const response = await localFetch("/api/evidence-packet?" + query);
+      if (!response.ok) throw new Error(await responseMessage(response));
+      const screenshots = await response.json();
+      if (current !== screenshotLookup) return;
+      packetForm.elements.screenshots.replaceChildren(...screenshots.map(({ title, path }) =>
+        new Option(title + " · " + path, path)));
+      main.querySelector("#packet-screenshot-field").hidden = !screenshots.length;
+      if (screenshots.length) packetForm.elements.pdf.checked = true;
+      else error.textContent = "This packet has no PNG attachments.";
+    } catch (caught) {
+      if (current === screenshotLookup) error.textContent = caught.message;
+    } finally {
+      if (current === screenshotLookup) setButtonBusy(screenshotButton, false);
+    }
+  });
   main.querySelector("#packet-form").addEventListener("submit", async (event) => {
     event.preventDefault();
     const form = event.currentTarget;
@@ -3528,6 +3570,9 @@ function renderAuditPacket(main, params = new URLSearchParams()) {
           start: form.elements.start.value,
           end: form.elements.end?.value || form.elements.start.value,
           auditId: form.elements.auditId.value || undefined,
+          fieldwork: form.elements.purpose.value === "fieldwork",
+          pdf: form.elements.pdf.checked,
+          screenshotPaths: Array.from(form.elements.screenshots?.selectedOptions || [], ({ value }) => value),
           programId: state.selectedProgramId || undefined
         })
       });
@@ -3575,13 +3620,13 @@ function preparationStatusMark(status) {
 
 function renderPacketResults(container, result) {
   const packet = result.packet;
-  const ready = packet.readiness.status === "delivery-ready";
+  const ready = ["delivery-ready", "fieldwork-ready"].includes(packet.readiness.status);
   container.innerHTML = '<section class="metrics packet-metrics">' +
     metric("filegrc Evidence", packet.summary.filegrcRecords, packet.summary.records + " total packet records", "neutral") +
     metric("Obligations", packet.summary.obligationOccurrences, packet.summary.eventRuns + " event workflows", "neutral") +
     metric("Evidence Artifacts", packet.summary.evidence, packet.summary.policies + " policies · " + packet.summary.controls + " controls", "neutral") +
     metric("Review items", packet.summary.gaps, packet.summary.errors + " errors · " + packet.summary.warnings + " warnings", packet.summary.errors ? "bad" : packet.summary.warnings ? "warn" : "good") +
-    '</section><section class="panel packet-output"><div class="panel-head"><div><p class="kicker">' + (ready ? "filegrc management checks passed" : "Draft packet") + '</p><h3>' + esc(result.output) + '</h3></div>' + (result.packetUrl ? '<a class="button primary" href="' + esc(result.packetUrl) + '" target="_blank" rel="noreferrer">Open index</a>' : "") + '</div><p>The directory contains ' + result.files.length + ' files. ' + (ready ? "Verify the checksums, reconcile external deliveries, and let the engagement team confirm evidence sufficiency." : "Do not deliver it until every error is resolved and each warning has been reviewed.") + '</p></section>' +
+    '</section><section class="panel packet-output"><div class="panel-head"><div><p class="kicker">' + (ready ? "filegrc management checks passed" : "Draft packet") + '</p><h3>' + esc(result.output) + '</h3></div>' + (result.packetUrl ? '<a class="button primary" href="' + esc(result.packetUrl) + '" target="_blank" rel="noreferrer">Open index</a>' + (result.files.includes("packet.pdf") ? ' <a class="button" href="' + esc(result.packetUrl.replace(/index\.html$/, "packet.pdf")) + '" target="_blank" rel="noreferrer">Open PDF</a>' : "") : "") + '</div><p>The directory contains ' + result.files.length + ' files. ' + (ready ? "Verify the checksums, reconcile external deliveries, and let the engagement team confirm evidence sufficiency." : "Do not deliver it until every error is resolved and each warning has been reviewed.") + '</p></section>' +
     '<div class="dashboard-grid"><section class="panel span-2"><div class="panel-head"><h3>Coverage Gaps and Warnings</h3></div>' + (packet.gaps.length ? '<div class="packet-gaps">' + packet.gaps.map((gap) => '<div><span class="badge ' + (gap.severity === "error" ? "bad" : "warn") + '">' + esc(properCase(gap.severity)) + '</span><p>' + esc(gap.message) + '</p></div>').join("") + '</div>' : empty("No packet gaps were detected.")) + '</section><section class="panel"><div class="panel-head"><h3>Included filegrc Evidence</h3></div>' + (packet.filegrcRecords.length ? '<div class="packet-list">' + packet.filegrcRecords.slice(0, 12).map((item) => '<a href="#/resource/' + encodeURIComponent(item.type) + '/' + encodeURIComponent(item.id) + '"><strong>' + esc(item.title) + '</strong><small>' + esc(properCase(item.type)) + ' · ' + esc(item.primaryDate) + '</small></a>').join("") + '</div>' : empty("No filegrc Evidence matched.")) + '</section><section class="panel"><div class="panel-head"><h3>Included Evidence Artifacts</h3></div>' + (packet.evidence.length ? '<div class="packet-list">' + packet.evidence.slice(0, 12).map((item) => '<a href="#/resource/evidence/' + encodeURIComponent(item.id) + '"><strong>' + esc(item.title) + '</strong><small>' + esc(choiceLabel("evidence", "status", item.status)) + ' · ' + esc(properCase(item.artifactKind)) + '</small></a>').join("") + '</div>' : empty("No Evidence Artifacts matched.")) + '</section></div>';
 }
 

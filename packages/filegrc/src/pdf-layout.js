@@ -216,7 +216,7 @@ export function layoutPdf(document, fonts) {
   pages.forEach((current, index) => {
     page = current;
     line(LEFT, RIGHT, 49);
-    const number = `Page ${index + 1} of ${pages.length}`;
+    const number = `Page ${index + 1} of ${pages.length + (document.screenshots?.length || 0)}`;
     textAt(number, RIGHT - widthOf(number, 8), 35, 8);
   });
   return pages;
