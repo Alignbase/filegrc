@@ -9,6 +9,15 @@ setGitSubprocessObserverForTests(({ kind, cwd, args }) => parentPort.postMessage
 const snapshots = new Map();
 parentPort.on("message", async ({ id, snapshotId, loaded, section, options, deadlineAt }) => {
   try {
+    if (section === "packet") {
+      const { generateEvidencePacket, prepareEvidencePacket } = await import("./evidence-packet.js");
+      const { root, generate, ...packetOptions } = options;
+      const result = generate
+        ? await generateEvidencePacket(root, packetOptions)
+        : await prepareEvidencePacket(root, packetOptions);
+      parentPort.postMessage({ id, result });
+      return;
+    }
     let snapshot = snapshots.get(snapshotId);
     if (!snapshot) {
       if (!loaded) throw new Error("The calculation snapshot is not registered.");

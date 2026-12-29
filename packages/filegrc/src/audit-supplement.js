@@ -1,4 +1,4 @@
-import { parsePopulationRows } from "./population-rows.js";
+import { parsePopulationRows, populationRowsPath } from "./population-rows.js";
 import { createHash } from "node:crypto";
 import { mkdir, mkdtemp, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
 import { dirname, extname, join } from "node:path";
@@ -92,9 +92,7 @@ export function exportAuditSupplement(input, requestId, selection) {
         const dateKey = sample.dateKey;
         if (typeof dateKey !== "string" || !dateKey) throw new Error("Name the selected row’s date column when the request covers a narrower period.");
       }
-      const candidates = source.filePaths.filter((path) => /\.(?:csv|json)$/i.test(path));
-      const chosen = source.populationFilePath || (candidates.length === 1 ? candidates[0] : null);
-      if (chosen !== relativePath.slice("attachments/".length)) {
+      if (populationRowsPath(source) !== relativePath.slice("attachments/".length)) {
         throw new Error("Sample from the frozen population rows attachment. Identify the authoritative CSV or JSON export before freezing a multi-file population.");
       }
       if (!populations.has(relativePath)) {

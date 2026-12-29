@@ -1,3 +1,8 @@
+export function populationRowsPath(evidence) {
+  const candidates = (evidence?.filePaths || []).filter((path) => /\.(?:csv|json)$/i.test(path));
+  return evidence?.populationFilePath || (candidates.length === 1 ? candidates[0] : null);
+}
+
 export function parsePopulationRows(source, format) {
   const text = source.toString("utf8").replace(/^\uFEFF/, "");
   if (format === "json") {
