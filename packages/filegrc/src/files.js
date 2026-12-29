@@ -225,6 +225,41 @@ export async function createResources(input, records) {
   return serializeWorkspaceMutation(input, (root) => createResourcesUnlocked(root, records));
 }
 
+// Import local files with their evidence records as one validated mutation.
+export async function importEvidenceBatch(input, items) {
+  if (!Array.isArray(items) || !items.length) throw new Error("Provide a nonempty evidence import array.");
+  return serializeWorkspaceMutation(input, async (root) => {
+    const create = [];
+    const attachments = [];
+    const contentUpdates = Object.create(null);
+    const ids = new Set();
+    for (const { record, content, files } of items) {
+      if (record?.type !== "evidence" || typeof record.id !== "string" || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(record.id)
+        || ids.has(record.id) || (record.filePaths !== undefined && (!Array.isArray(record.filePaths) || record.filePaths.length))
+        || !Array.isArray(files) || !files.length) {
+        throw new Error("Each import needs unique Evidence metadata and a nonempty list of local files.");
+      }
+      ids.add(record.id);
+      const filePaths = [];
+      for (const file of files) {
+        if (typeof file !== "string" || !file) throw new Error("Attachment paths must be local filenames.");
+        const source = resolve(file);
+        const sourceStat = await lstat(source);
+        const name = basename(source);
+        if (!sourceStat.isFile() || name.startsWith(".") || /[\\\u0000-\u001f\u007f]/u.test(name)
+          || Buffer.byteLength(name) > 200) throw new Error("Use regular files with safe attachment names.");
+        const relativePath = `evidence/${record.id}/${name}`;
+        if (filePaths.includes(relativePath)) throw new Error("Attachment names must be unique within an Evidence record.");
+        filePaths.push(relativePath);
+        attachments.push({ source, sourceStat, destination: resolveDataPath(root, relativePath) });
+      }
+      create.push({ ...record, filePaths });
+      if (content !== undefined) contentUpdates[record.id] = content;
+    }
+    return applyResourceBatchUnlocked(root, { create, contentUpdates }, null, attachments);
+  });
+}
+
 export async function applyResourceBatch(input, changes) {
   return serializeWorkspaceMutation(input, (root) => applyResourceBatchUnlocked(root, changes));
 }
@@ -253,7 +288,7 @@ export async function applyModelMigrationBatch(input, changes) {
   ), { allowModelMigration: true });
 }
 
-async function applyResourceBatchUnlocked(input, changes = {}, lifecycleOperation = null) {
+async function applyResourceBatchUnlocked(input, changes = {}, lifecycleOperation = null, attachments = []) {
   const creates = changes.create || [];
   const updates = changes.update || [];
   const moves = changes.movePaths || [];
@@ -438,7 +473,19 @@ async function applyResourceBatchUnlocked(input, changes = {}, lifecycleOperatio
   const written = [];
   const writtenContent = [];
   const moved = [];
+  const attached = [];
   try {
+    for (const { source, sourceStat, destination } of attachments) {
+      await mkdir(dirname(destination), { recursive: true, mode: 0o700 });
+      const temporary = join(dirname(destination), `.${randomUUID()}.attachment`);
+      try {
+        await copyRegularFileExclusive(source, temporary, sourceStat);
+        await link(temporary, destination);
+        attached.push(destination);
+      } finally {
+        await rm(temporary, { force: true });
+      }
+    }
     for (const item of contentWrites) {
       await writeTextAtomic(item.path, item.source);
       writtenContent.push(item);
@@ -468,6 +515,9 @@ async function applyResourceBatchUnlocked(input, changes = {}, lifecycleOperatio
     };
   } catch (error) {
     const rollbackErrors = [];
+    for (const destination of attached.reverse()) {
+      try { await rm(destination); } catch (rollbackError) { rollbackErrors.push(rollbackError.message); }
+    }
     for (const item of moved.reverse()) {
       try {
         await mkdir(dirname(item.from), { recursive: true });

@@ -325,7 +325,7 @@ async function validateWorkspaceUnmeasured(input, options) {
   }
   if (modelSupports(loaded.model, "rolled-up-obligations")) {
     validateObligationRuleSet(loaded.resources, pathById, diagnostics);
-    validateAuditPopulationSet(loaded.resources, byId, pathById, diagnostics);
+    validateAuditPopulationSet(loaded.resources, byId, pathById, diagnostics, loaded.model);
   }
   if (modelSupports(loaded.model, "reporting-routes") && !modelSupports(loaded.model, "reporting-route-sets")) {
     validateReportingRouteSet(loaded.resources, pathById, diagnostics, loaded.workspace?.timezone || "UTC");
@@ -1082,30 +1082,34 @@ function validateObligationRuleSet(resources, pathById, diagnostics) {
   }
 }
 
-function validateAuditPopulationSet(resources, byId, pathById, diagnostics) {
+function validateAuditPopulationSet(resources, byId, pathById, diagnostics, model) {
+  const split = Boolean(model.resources["audit-population"]?.fields.populationKey);
   const current = new Map();
   for (const record of resources.filter(({ type }) => type === "audit-population")) {
     if (record.supersedesId) {
       const prior = byId.get(record.supersedesId);
       if (
         prior?.type === "audit-population"
-        && (prior.auditId !== record.auditId || prior.populationKind !== record.populationKind)
+        && (prior.auditId !== record.auditId || prior.populationKind !== record.populationKind
+          || (split && prior.populationKey !== record.populationKey))
       ) {
         diagnostics.push(error(
           "wrong-audit-population-supersession",
           pathById.get(record.id),
-          "An Audit population correction must keep the same Audit and population kind as its predecessor."
+          "An Audit population correction must preserve its Audit, population kind, and source query key."
         ));
       }
     }
     if (record.status === "superseded") continue;
-    const key = `${record.auditId}:${record.populationKind}`;
+    const queryKey = split && typeof record.populationKey === "string" ? record.populationKey.trim() || null : null;
+    const key = JSON.stringify([record.auditId, record.populationKind,
+      split ? record.sourceComponentId || record.sourceSystemId || null : null, queryKey]);
     const prior = current.get(key);
     if (prior) {
       diagnostics.push(error(
         "multiple-current-audit-populations",
         pathById.get(record.id),
-        `Audit "${record.auditId}" has multiple current ${record.populationKind} populations: ${prior.id}, ${record.id}.`
+        `Audit "${record.auditId}" has multiple current ${record.populationKind} populations for the same source and query: ${prior.id}, ${record.id}.`
       ));
     } else current.set(key, record);
   }
@@ -2034,6 +2038,11 @@ function validateCompletedObligationAction(record, byId, model, path, diagnostic
 }
 
 function validateEvidencePaths(record, path, diagnostics) {
+  if (record.populationFilePath && (!record.filePaths?.includes(record.populationFilePath)
+    || !/\.(?:csv|json)$/i.test(record.populationFilePath))) {
+    diagnostics.push(error("invalid-population-rows-attachment", path,
+      "Population rows attachment must identify a CSV or JSON file attached to this Evidence record."));
+  }
   const expectedPrefix = `evidence/${record.id}/`;
   for (const filePath of record.filePaths || []) {
     if (

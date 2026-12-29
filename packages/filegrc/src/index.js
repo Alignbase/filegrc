@@ -32,6 +32,7 @@ export { buildWorkspace } from "./build.js";
 export { generateEvidencePacket, prepareEvidencePacket, writeEvidencePacket } from "./evidence-packet.js";
 export {
   addEvidenceAttachment,
+  importEvidenceBatch,
   applyResourceBatch,
   createResource,
   createResourceAndLink,
@@ -156,3 +157,5 @@ export { scaffoldObligationRuleCorrection, previewObligationRuleCorrection, corr
 export { resolveAssessmentCoverage, classifyTemporalDiagnostic, reclassifyTemporalValidation } from "./temporal-diagnostics.js";
 
 export { createPreparedValidation, validationClockKey } from "./prepared-validation.js";
+
+export { exportAuditSupplement } from "./audit-supplement.js";

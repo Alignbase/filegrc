@@ -908,3 +908,45 @@ Owner retention applicability uses the same operating schedule edition. Source C
 ### Evidence review and independence
 
 Evidence collection and substantive review are distinct. The existing `verified` status and verification metadata record a real review, which an authorized collector may perform. The browser labels this state Reviewed. A separate reviewer is required only by a governing approved policy, Control, Commitment or legal requirement; scoped reporting-configuration proof checks continue to enforce their own independence conditions. Policy and risk-assessment approvals and CPA independence are unchanged. Completed Vendor Reviews may retain collected supporting proof without reopening vendor work. Packet delivery still checks actual review, source, scope, chronology, integrity and retained artifacts. Existing JSON fields, statuses, diagnostic codes and CSV column names stay compatible; historical verification facts are never rewritten by an upgrade.
+
+## Audit collection and fieldwork delivery
+
+Use `filegrc import-evidence imports.json` to import local exports and their
+metadata in one validated write. Supply an array of objects with `record`,
+optional Markdown `content`, and `files` containing local paths relative to
+the working directory. Start the record with `filegrc scaffold evidence`.
+Review the exact files and classification before importing. The command uses
+the supplied review status and reviewer facts and never fetches references.
+Keep one Evidence record per export, with all of its supporting files attached.
+
+For a Type 2 audit, use separate populations when sources or queries differ.
+For distinct queries from the same source, give each population a stable
+`populationKey`. Give each export stable row IDs and reconcile its count
+against the source.
+Attach a CSV with unique column names or a JSON array of objects for sample
+selection. When one Evidence record includes multiple CSV or JSON files, set
+`populationFilePath` to the authoritative rows attachment before freezing it.
+A corrected population has a separate version and does not change
+an earlier export.
+
+Run `filegrc evidence-packet --audit AUDIT_ID --fieldwork --pdf` or choose **Export PDF**
+in Prepare Fieldwork. Omit `--fieldwork` when exporting the closing archive. Use `--screenshots ATTACHMENT_PATH[,ATTACHMENT_PATH]` to include
+up to five explicitly chosen RGB or RGBA PNG attachments in the PDF. Use
+paths as stored in the Evidence record, such as `evidence/evidence-example/check.png`. The
+originals also remain in the bundle. Start with `index.html` or `README.md`
+and use `RETRIEVAL.md` to locate source procedures, ownership, and queries.
+Review the generated packet before delivering it through the approved channel.
+
+Preserve the delivered packet and the SHA-256 digests of `manifest.json` and
+`SHA256SUMS`. Record auditor follow-up in an Audit Request. Link reviewed
+Evidence to the request, then use
+`filegrc audit-supplement REQUEST_ID selection.json`. The selection file has
+`packet` (the workspace-relative packet directory), `manifestSha256`,
+`checksumsSha256`, a `response` note, and a `samples` array. Each sample
+names its `populationId`, attachment filename, key column, selected `rowId`
+as text, and `evidenceIds`. When the request covers a narrower period, provide
+`dateKey` for the export column containing the selected row’s calendar date. If proof is unavailable, include a `limitation`.
+Any selected row must match exactly one item in the frozen export. For a dry run,
+set `allowDraftPacket` to true to produce an explicitly marked rehearsal bundle. FileGRC
+writes a checksummed supplement containing selected rows and their proof.
+Record submission and acceptance on the request as they happen.

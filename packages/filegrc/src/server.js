@@ -700,16 +700,25 @@ export function createFilegrcServer(input = process.cwd(), options = {}) {
         return json(response, 200, result);
       }
       if (request.method === "GET" && url.pathname === "/api/evidence-packet") {
-        return json(response, 200, await prepareEvidencePacket(input, {
+        const packet = await prepareEvidencePacket(input, {
           start: url.searchParams.get("start"),
           end: url.searchParams.get("end"),
           auditId: url.searchParams.get("auditId") || undefined,
           programId: url.searchParams.get("programId") || undefined
-        }));
+        });
+        if (url.searchParams.get("screenshots") === "true") {
+          return json(response, 200, packet.evidence.flatMap((item) => item.filePaths
+            .filter((path) => path.toLowerCase().endsWith(".png"))
+            .map((path) => ({ title: item.title, path }))));
+        }
+        return json(response, 200, packet);
       }
       if (request.method === "POST" && url.pathname === "/api/evidence-packet") {
         const payload = await readJson(request);
-        const { packet, output: writtenOutput, files } = await generateEvidencePacket(input, payload);
+        const { auditId, programId, start, end, output: destination, pdf, fieldwork, screenshotPaths } = payload;
+        const { packet, output: writtenOutput, files } = await generateEvidencePacket(input, {
+          auditId, programId, start, end, output: destination, pdf, fieldwork, screenshotPaths
+        });
         const output = relativeToWorkspace(input, writtenOutput);
         const outputSegments = output.split("/");
         const packetUrl = outputSegments.length === 3

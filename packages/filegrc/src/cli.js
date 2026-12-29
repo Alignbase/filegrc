@@ -1,3 +1,4 @@
+import { exportAuditSupplement } from "./audit-supplement.js";
 import { scaffoldApprovalChangeAssessment, previewApprovalChangeAssessment, recordApprovalChangeAssessment } from "./approval-change-assessment.js";
 import { exportDocumentPdf, writeDocumentPdf } from "./document-pdf.js";
 import { writeReviewPayload, summarizeCollectionReview } from "./collection-review-handoff.js";
@@ -37,9 +38,10 @@ import {
   scaffoldDocumentActivation,
   scaffoldGovernedContentActivation
 } from "./document-activation.js";
-import { generateEvidencePacket, prepareEvidencePacket } from "./evidence-packet.js";
+import { generateEvidencePacket, packetReadyForDelivery, prepareEvidencePacket } from "./evidence-packet.js";
 import {
   addEvidenceAttachment,
+  importEvidenceBatch,
   createResource,
   deleteResource,
   removeEvidenceAttachment,
@@ -102,6 +104,8 @@ import {
 } from "./workflow.js";
 
 const BOOLEAN_FLAGS = new Set([
+  "pdf",
+  "fieldwork",
   "include-operating-preview",
   "allow-non-authoritative-writes",
   "apply",
@@ -986,13 +990,27 @@ export async function runCli(argv = process.argv.slice(2)) {
     }
     return result;
   }
+  if (command === "import-evidence" || command === "audit-supplement") {
+    if (positionals.length !== (command === "import-evidence" ? 1 : 2)) {
+      throw new Error("Provide a JSON payload file, or - to read from stdin.");
+    }
+    const payload = JSON.parse(await readTextInput(positionals.at(-1)));
+    const result = command === "import-evidence"
+      ? { evidenceIds: (await importEvidenceBatch(root, payload)).created.map(({ id }) => id) }
+      : await exportAuditSupplement(root, positionals[0], payload);
+    console.log(JSON.stringify(result, null, 2));
+    return result;
+  }
   if (command === "evidence-packet") {
     const options = {
       start: flags.start,
       end: flags.end,
       auditId: flags.audit,
       programId: flags.program,
-      output: flags.output
+      output: flags.output,
+      pdf: flags.pdf,
+      fieldwork: flags.fieldwork,
+      screenshotPaths: typeof flags.screenshots === "string" ? flags.screenshots.split(",") : []
     };
     const generated = flags.preview
       ? { packet: await prepareEvidencePacket(root, options), output: null, files: [] }
@@ -1009,7 +1027,7 @@ export async function runCli(argv = process.argv.slice(2)) {
       console.log(`${packet.readiness.status.toUpperCase()}: ${packet.summary.datedRecords} dated records, ${packet.summary.obligationOccurrences} obligation occurrences, ${packet.summary.evidence} evidence records, ${packet.summary.errors} errors, ${packet.summary.warnings} warnings`);
       console.log(flags.preview ? "Preview only; no files written." : `Wrote evidence packet to ${output}`);
     }
-    if (flags["require-ready"] && packet.readiness.status !== "delivery-ready") process.exitCode = 2;
+    if (flags["require-ready"] && !packetReadyForDelivery(packet)) process.exitCode = 2;
     return result;
   }
   if (command === "get") {
@@ -1582,7 +1600,9 @@ Usage:
   filegrc activate-documents [--scaffold | activation.json|-] [--program id | --audit id] [--activated-by person-id] [--activated-on YYYY-MM-DD] [--effective-on YYYY-MM-DD] [--preview|--yes] [--json]
   filegrc policy-library [--json | --accept proposal-id --proposal-revision revision --yes]
   filegrc trigger <event-type> (--occurred-on YYYY-MM-DD | --occurred-at RFC3339) [--program program-id] [--risk-level normal|high] [--subject resource-id[,resource-id]] [--title text] [--json]
-  filegrc evidence-packet [--audit audit-id | --program program-id] [--start YYYY-MM-DD] [--end YYYY-MM-DD] [--output .filegrc/path] [--preview] [--require-ready] [--json]
+  filegrc import-evidence <imports.json|->
+  filegrc audit-supplement <request-id> <selection.json|->
+  filegrc evidence-packet [--audit audit-id | --program program-id] [--start YYYY-MM-DD] [--end YYYY-MM-DD] [--output .filegrc/path] [--fieldwork] [--pdf] [--screenshots ATTACHMENT_PATH[,ATTACHMENT_PATH]] [--preview] [--require-ready] [--json]
   filegrc get [resource-type] <id> [--mutation|--workflow]
   filegrc references <id> [--json]
   filegrc preview-mutation <preview.json|-> [--json]
@@ -1953,6 +1973,8 @@ function agentOverview(model, connection) {
     reviewCollection: "filegrc review-collection <resource-type> [--scaffold | <review.json|-> --preview] --json",
     trigger: "filegrc trigger <event-type> <date-or-time-and-subject-flags>",
     evidencePacket: "filegrc evidence-packet --audit <audit-id> --preview --json",
+    importEvidence: "filegrc import-evidence <imports.json>",
+    auditSupplement: "filegrc audit-supplement <request-id> <selection.json>",
     get: "filegrc get <resource-id> [--mutation]",
     references: "filegrc references <resource-id> --json",
     previewMutation: "filegrc preview-mutation <preview.json> --json",

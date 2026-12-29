@@ -2201,7 +2201,9 @@ function completionWasLate(action, completionIds, byId, window) {
 
 function completionTimestamp(record) {
   if (!record) return null;
-  return record.completedAt || record.occurredAt || record.collectedAt || record.verifiedAt || null;
+  // Evidence collection and review can happen after the activity being proved.
+  if (record.type === "evidence") return record.businessEventAt || null;
+  return record.completedAt || record.occurredAt || null;
 }
 
 function preferredCompletionType(activity, item, byId) {

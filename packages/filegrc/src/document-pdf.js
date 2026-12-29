@@ -182,13 +182,14 @@ function exportError(message, pdfStatus) {
   return Object.assign(new Error(message), { pdfStatus });
 }
 
-function renderDocument(document) {
+export function renderDocument(document) {
   const fonts = pdfFonts();
   const pages = layoutPdf(document, fonts);
   const pdf = createPdfWriter();
   const catalog = pdf.add("");
   const pageTree = pdf.add("");
   const usedFaces = new Set(pages.flatMap(({ faces }) => [...faces]));
+  if (document.screenshots?.length) usedFaces.add(0);
   const fontReferences = fonts.flatMap((font, index) => usedFaces.has(index)
     ? [`/F${index} ${embedPdfFont(pdf, font)} 0 R`] : []).join(" ");
   const fields = [];
@@ -206,7 +207,18 @@ function renderDocument(document) {
     pdf.set(page, `<< /Type /Page /Parent ${pageTree} 0 R /MediaBox [0 0 ${PDF_PAGE_WIDTH} ${PDF_PAGE_HEIGHT}] /Resources << /Font << ${fontReferences} >> >> /Contents ${stream} 0 R /Annots [${annotations.join(" ")}] >>`);
     return `${page} 0 R`;
   });
-  pdf.set(pageTree, `<< /Type /Pages /Count ${pages.length} /Kids [${pageReferences.join(" ")}] >>`);
+  for (const [index, { caption, width, height, rgb }] of (document.screenshots || []).entries()) {
+    const image = pdf.stream(`/Type /XObject /Subtype /Image /Width ${width} /Height ${height} /ColorSpace /DeviceRGB /BitsPerComponent 8`, rgb);
+    const scale = Math.min(504 / width, 610 / height);
+    const stream = pdf.stream("", Buffer.from([
+      `BT /F0 12 Tf 54 742 Td <${pdfUnicode(caption.slice(0, 74))}> Tj ET`,
+      `BT /F0 9 Tf 480 35 Td <${pdfUnicode(`Page ${pages.length + index + 1} of ${pages.length + document.screenshots.length}`)}> Tj ET`,
+      `q ${(width * scale).toFixed(2)} 0 0 ${(height * scale).toFixed(2)} 54 ${(712 - height * scale).toFixed(2)} cm /Shot Do Q`
+    ].join("\n")));
+    const page = pdf.add(`<< /Type /Page /Parent ${pageTree} 0 R /MediaBox [0 0 ${PDF_PAGE_WIDTH} ${PDF_PAGE_HEIGHT}] /Resources << /Font << ${fontReferences} >> /XObject << /Shot ${image} 0 R >> >> /Contents ${stream} 0 R >>`);
+    pageReferences.push(`${page} 0 R`);
+  }
+  pdf.set(pageTree, `<< /Type /Pages /Count ${pageReferences.length} /Kids [${pageReferences.join(" ")}] >>`);
   const form = fields.length ? ` /AcroForm << /Fields [${fields.join(" ")}] /DR << /Font << ${fontReferences} >> >> /DA (/F0 11 Tf 0 g) >>` : "";
   pdf.set(catalog, `<< /Type /Catalog /Pages ${pageTree} 0 R /Lang (en)${form} >>`);
   return pdf.finish(catalog);

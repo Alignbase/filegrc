@@ -23,13 +23,14 @@ import {
   scaffoldAuditPopulationCorrection,
   serveWorkspace,
   updateResource,
+  validateWorkspace,
   writeEvidencePacket
 } from "../src/index.js";
 import { runCli } from "../src/cli.js";
 import { serializeWorkspaceMutation } from "../src/mutation.js";
 import { collectTimings } from "../src/timing.js";
 import { makeComprehensiveWorkspace } from "./fixtures.js";
-import { executeCli, makeWorkspace } from "./helpers.js";
+import { executeCli, initializeGitWorkspace, makeWorkspace } from "./helpers.js";
 
 test("exports approval and activation facts for governed Audit Documents", async (context) => {
   const root = await mkdtemp(join(tmpdir(), "filegrc-document-lifecycle-packet-"));
@@ -56,8 +57,11 @@ test("exports approval and activation facts for governed Audit Documents", async
   assert.equal(packet.documentLifecycles[0].activatedOn, document.activatedOn);
   assert.deepEqual(packet.documentLifecycles[0].approvedContentRevisions, document.approvedContentRevisions);
   assert.deepEqual(packet.documentLifecycles[0].activatedContentRevisions, document.activatedContentRevisions);
-  const result = await writeEvidencePacket(root, packet, { output: ".filegrc/document-lifecycle-packet" });
+  const result = await writeEvidencePacket(root, packet, { output: ".filegrc/document-lifecycle-packet", pdf: true });
   assert.ok(result.files.includes("document-lifecycle-index.csv"));
+  assert.ok(result.files.includes("RETRIEVAL.md"));
+  assert.equal((await readFile(join(result.output, "packet.pdf"))).subarray(0, 8).toString(), "%PDF-1.7");
+  assert.match(await readFile(join(result.output, "SHA256SUMS"), "utf8"), /  packet\.pdf$/m);
   const csv = await readFile(join(result.output, "document-lifecycle-index.csv"), "utf8");
   assert.match(csv, /Accepted engagement terms/);
   assert.match(csv, /person-independent-approver-example/);
@@ -71,6 +75,121 @@ const executeProcess = promisify(execFile);
 const execute = (executable, args, options) => executable === process.execPath
   ? executeCli(runCli, executable, args)
   : executeProcess(executable, args, options);
+
+test("imports a batch, embeds an exact screenshot and exports a frozen-row CLI supplement", async (context) => {
+  const root = await mkdtemp(join(tmpdir(), "filegrc-fieldwork-delivery-"));
+  context.after(() => import("node:fs/promises").then(({ rm }) => rm(root, { recursive: true, force: true })));
+  await makeComprehensiveWorkspace(root, "13");
+  for (const [collection, id] of [["documents", "document-example"], ["policies", "policy-example"], ["training", "training-example"]]) {
+    const path = join(root, "data", collection, `${id}.json`);
+    const record = JSON.parse(await readFile(path, "utf8"));
+    record.status = "approved";
+    for (const field of ["effectiveOn", "activatedOn", "activatedByIds", "activationBasis", "activationRevision", "activatedContentRevisions"]) delete record[field];
+    await writeFile(path, JSON.stringify(record));
+  }
+  await initializeGitWorkspace(root);
+  const { resources } = await loadWorkspace(root);
+  const audit = resources.find(({ type }) => type === "audit");
+  const request = resources.find(({ type }) => type === "audit-request");
+  const original = resources.find(({ type }) => type === "evidence");
+  const record = { ...original, id: "evidence-fieldwork-proof", sourceKind: "component", artifactKind: "system-export", auditIds: [audit.id] };
+  delete record.filePaths;
+  delete record.externalReference;
+  const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DQAAAEgQGALFXOsAAAAABJRU5ErkJggg==", "base64");
+  const selected = join(root, "selected.png");
+  const other = join(root, "other.png");
+  await writeFile(selected, png);
+  await writeFile(other, png);
+  const inputs = join(root, "import.json");
+  const cli = fileURLToPath(new URL("../bin/filegrc.js", import.meta.url));
+  const run = (...args) => execute(process.execPath, [cli, ...args, "--root", root]);
+  const valid = { record, files: [selected, other] };
+  await writeFile(inputs, JSON.stringify([valid, { record: { ...record, id: "evidence-fieldwork-invalid", status: "unsupported" }, files: [other] }]));
+  await assert.rejects(run("import-evidence", inputs), /invalid/i);
+  await assert.rejects(access(join(root, "data/evidence/evidence-fieldwork-proof/selected.png")), { code: "ENOENT" });
+
+  await writeFile(inputs, JSON.stringify([valid]));
+  await run("import-evidence", inputs);
+  await applyResourceBatch(root, { update: [{ ...request, evidenceIds: [record.id] }] });
+  const csv = Buffer.from('id,title,date\r\nrow-one,"A, B",2026-05-01\r\nrow-two,C,2026-08-01\r\n');
+  const source = join(root, "export.csv");
+  await writeFile(source, csv);
+  const companion = join(root, "companion.csv");
+  await writeFile(companion, csv);
+  const populationEvidence = { ...original, id: "evidence-test-population", populationCount: 2,
+    populationFilePath: "evidence/evidence-test-population/export.csv",
+    generatedAt: "2026-07-01T12:00:00Z", collectedOn: "2026-07-01", verifiedOn: "2026-07-01", auditIds: [audit.id] };
+  await writeFile(inputs, JSON.stringify([{ record: populationEvidence, files: [source, companion] }]));
+  await run("import-evidence", inputs);
+  await createResource(root, {
+    id: "audit-population-test", type: "audit-population", title: "Frozen workforce log",
+    auditId: audit.id, status: "reconciled", populationKind: "workforce-changes", coverage: audit.coverage,
+    sourceComponentId: original.sourceComponentId, sourceEvidenceId: populationEvidence.id,
+    ownerIds: audit.ownerIds, controlIds: request.controlIds, reconciledByIds: audit.ownerIds,
+    reconciledOn: "2026-07-01", conclusion: "complete"
+  });
+  const check = await validateWorkspace(root, { auditId: audit.id });
+  assert.deepEqual(check.diagnostics.filter(({ severity }) => severity === "error"), []);
+  const frozen = ".filegrc/fieldwork-test";
+  const packet = await generateEvidencePacket(root, {
+    auditId: audit.id, output: frozen, fieldwork: true, pdf: true,
+    screenshotPaths: ["evidence/evidence-fieldwork-proof/selected.png"]
+  });
+  const pdf = (await readFile(join(packet.output, "packet.pdf"))).toString("latin1");
+  assert.equal([...pdf.matchAll(/\/Subtype \/Image/g)].length, 1);
+  const representationGap = ({ code }) => /management-representation|managementRepresentationDocumentId/.test(code);
+  assert.equal(packet.packet.gaps.some(representationGap), false);
+  const closing = await prepareEvidencePacket(root, { auditId: audit.id });
+  assert.equal(closing.gaps.some(representationGap), true);
+  const manifest = await readFile(join(packet.output, "manifest.json"));
+  const checksums = await readFile(join(packet.output, "SHA256SUMS"));
+  const hash = (bytes) => createHash("sha256").update(bytes).digest("hex");
+  const selection = join(root, "selection.json");
+  const payload = {
+    allowDraftPacket: true, packet: frozen, manifestSha256: hash(manifest), checksumsSha256: hash(checksums),
+    response: "The selected row has approved evidence.", samples: [{
+      populationId: "audit-population-test", attachment: "export.csv", key: "id", dateKey: "date", rowId: "row-one", evidenceIds: [record.id]
+    }]
+  };
+  await writeFile(selection, JSON.stringify(payload));
+  const result = JSON.parse((await run("audit-supplement", request.id, selection)).stdout);
+  const supplement = JSON.parse(await readFile(join(root, result.output, "manifest.json")));
+  assert.deepEqual(supplement.samples.map(({ row }) => row), [{ id: "row-one", title: "A, B", date: "2026-05-01" }]);
+  assert.equal(JSON.parse((await run("audit-supplement", request.id, selection)).stdout).output, result.output);
+  payload.samples[0].attachment = "companion.csv";
+  await writeFile(selection, JSON.stringify(payload));
+  await assert.rejects(run("audit-supplement", request.id, selection), /frozen population rows attachment/);
+  payload.samples[0].attachment = "export.csv";
+  payload.samples[0].rowId = "row-two";
+  await writeFile(selection, JSON.stringify(payload));
+  await assert.rejects(run("audit-supplement", request.id, selection), /falls outside/);
+  payload.samples[0].rowId = "row-one";
+  await writeFile(selection, JSON.stringify(payload));
+  await writeFile(join(root, frozen, "attachments/evidence/evidence-test-population/export.csv"), "Changed after the packet was frozen");
+  await assert.rejects(run("audit-supplement", request.id, selection), /failed its checksum/);
+});
+
+test("accepts distinct query keys within a Type 2 population family", async (context) => {
+  const root = await mkdtemp(join(tmpdir(), "filegrc-split-population-"));
+  context.after(() => import("node:fs/promises").then(({ rm }) => rm(root, { recursive: true, force: true })));
+  await makeComprehensiveWorkspace(root, "13");
+  const { resources } = await loadWorkspace(root);
+  const audit = resources.find(({ type }) => type === "audit");
+  const base = {
+    type: "audit-population", populationKind: "production-changes", status: "planned",
+    auditId: audit.id, ownerIds: audit.ownerIds, coverage: audit.coverage
+  };
+  await createResources(root, [
+    { ...base, id: "audit-population-app", title: "Application changes", populationKey: "application-rollouts" },
+    { ...base, id: "audit-population-infra", title: "Infrastructure changes", populationKey: "infrastructure-applies" }
+  ]);
+  await assert.rejects(createResource(root, {
+    ...base, id: "audit-population-copy", title: "Duplicate", populationKey: "application-rollouts"
+  }), /multiple current .* populations/);
+  await assert.rejects(createResource(root, {
+    ...base, id: "audit-population-invalid", title: "Invalid", populationKey: 12
+  }), /populationKey.*string/);
+});
 
 test("keeps superseded test populations visible and blocks reliance on stale tests", async (context) => {
   const root = await mkdtemp(join(tmpdir(), "filegrc-corrected-test-population-"));

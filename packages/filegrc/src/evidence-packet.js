@@ -1,9 +1,11 @@
+import { renderDocument } from "./document-pdf.js";
+import { decodeScreenshot } from "./pdf-screenshot.js";
 import { assessedApprovalProjection } from "./approval-change-assessment.js";
 import { reviewHistoryContext, reviewHistoricalWorkspace } from "./historical-workspace.js";
 import { governedContentBaseline, governedContentSource, governedMarkdownSource, registerGovernedLookup, governedContentCoversPeriod } from "./governed-content-baseline.js";
 import { createHash } from "node:crypto";
 import { createReadStream } from "node:fs";
-import { copyFile, mkdir, readFile, readdir, readlink, rm, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, readFile, readdir, readlink, rm, stat, writeFile } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { modelSupports } from "../model/index.js";
 import { assessAuditPreparation } from "./audit-preparation.js";
@@ -412,15 +414,22 @@ export async function prepareEvidencePacket(input, options = {}) {
     .map((record) => populationSummary(record, byId))
     .sort(byTitle);
   const generatedAt = options.generatedAt || new Date().toISOString();
+  const asOf = timestampDate(generatedAt, loaded.workspace.timezone);
+  if (!asOf) throw new Error("A valid packet generation timestamp is required.");
   const managementPreparation = await assessAuditPreparation(loaded, {
     auditId: audit?.id,
     programId: program?.id,
     generatedAt,
+    asOf,
     selectDefault: false
   });
   const documentLifecycles = auditDocumentLifecycleSummaries(audit, loaded.model, byId);
+  const pendingObligations = obligations.filter((item) => item.dueWindowEnd > asOf && item.status !== "complete");
+  const fieldwork = options.fieldwork === true;
   const gaps = packetGaps({
     audit,
+    asOf,
+    fieldwork,
     byId,
     obligations,
     eventRuns,
@@ -440,13 +449,15 @@ export async function prepareEvidencePacket(input, options = {}) {
   const warningCount = gaps.filter(({ severity }) => severity === "warning").length;
   const packet = {
     schemaVersion: 1,
+    purpose: fieldwork ? "fieldwork" : "closing",
     generatedAt,
     period: { start, end, basis },
     readiness: {
-      status: errorCount ? "draft" : warningCount ? "review-required" : "delivery-ready",
+      status: errorCount ? "draft" : warningCount ? "review-required" : fieldwork ? "fieldwork-ready" : "delivery-ready",
       errors: errorCount,
       warnings: warningCount
     },
+    programId: program?.id || audit?.programId || null,
     audit: audit ? {
       id: audit.id,
       title: audit.title,
@@ -457,6 +468,7 @@ export async function prepareEvidencePacket(input, options = {}) {
       systemIds: audit.systemIds || [],
       requirementIds: audit.requirementIds || [],
       controlIds: audit.controlIds || [],
+      programId: audit.programId || null,
       subserviceMethod: auditSubserviceLabel(audit),
       subserviceConclusion: audit.subserviceConclusion || null,
       subserviceTreatments: audit.subserviceTreatments || []
@@ -505,6 +517,7 @@ export async function prepareEvidencePacket(input, options = {}) {
     policies: [...policyIds].map((id) => recordSummary(byId.get(id))).filter(Boolean).sort(byTitle),
     controls: [...controlIds].map((id) => recordSummary(byId.get(id))).filter(Boolean).sort(byTitle),
     obligations,
+    pendingObligations,
     eventRuns,
     evidence,
     [v4 ? "sourceComponents" : "sourceSystems"]: sourceSystems,
@@ -811,15 +824,15 @@ export async function writeEvidencePacket(input, packet, options = {}) {
   const files = [];
   let outputCreated = false;
   try {
-    await mkdir(dirname(output), { recursive: true });
+    await mkdir(dirname(output), { recursive: true, mode: 0o700 });
     if (options.output) {
-      await mkdir(output);
+      await mkdir(output, { mode: 0o700 });
       outputCreated = true;
     } else {
       let suffix = 2;
       while (true) {
         try {
-          await mkdir(output);
+          await mkdir(output, { mode: 0o700 });
           outputCreated = true;
           break;
         } catch (error) {
@@ -831,7 +844,8 @@ export async function writeEvidencePacket(input, packet, options = {}) {
     }
     await writePacketFile(output, "manifest.json", `${JSON.stringify(packet, null, 2)}\n`, files);
     await writePacketFile(output, "README.md", packetMarkdown(packet), files);
-    await writePacketFile(output, "index.html", packetHtml(packet), files);
+    const includePdf = Boolean(options.pdf || options.screenshotPaths?.length);
+    await writePacketFile(output, "index.html", packetHtml(packet, includePdf), files);
     await writePacketFile(output, "control-matrix.csv", controlMatrixCsv(packet), files);
     if (modelSupports(packet.dataModelVersion, "governed-document-activation")) {
       await writePacketFile(output, "document-lifecycle-index.csv", documentLifecycleIndexCsv(packet), files);
@@ -841,6 +855,7 @@ export async function writeEvidencePacket(input, packet, options = {}) {
     await writePacketFile(output, modelSupports(packet.dataModelVersion, "evidence-artifacts") ? "evidence-artifact-index.csv" : "external-evidence-index.csv", externalEvidenceIndexCsv(packet), files);
     await writePacketFile(output, "population-index.csv", populationIndexCsv(packet), files);
     await writePacketFile(output, "HANDLING.md", packetHandlingMarkdown(packet), files);
+
     for (const item of packet.records) {
       const entry = entriesById.get(item.id);
       if (!entry) continue;
@@ -885,6 +900,12 @@ export async function writeEvidencePacket(input, packet, options = {}) {
         await copyPacketFile(resolveDataPath(validation.loaded.root, path), output, join("attachments", path), files);
       }
     }
+    await writePacketFile(output, "RETRIEVAL.md", retrievalMarkdown(packet, validation.loaded, new Set(files)), files);
+    if (includePdf) {
+      const screenshots = await selectedScreenshots(output, packet, options.screenshotPaths || []);
+      const source = packetPdfMarkdown(packet, screenshots);
+      await writePacketFile(output, "packet.pdf", renderDocument({ title: "Audit evidence packet", source, screenshots }), files);
+    }
     const historyIndex = [];
     const historicalFiles = [];
     for (const item of packet.records) {
@@ -928,9 +949,82 @@ export async function writeEvidencePacket(input, packet, options = {}) {
 export function generateEvidencePacket(input, options = {}) {
   return serializeWorkspaceMutation(input, async (root) => {
     const packet = await prepareEvidencePacket(root, options);
-    const written = await writeEvidencePacket(root, packet, { output: options.output });
+    const written = await writeEvidencePacket(root, packet, options);
     return { packet, ...written };
   });
+}
+
+async function selectedScreenshots(output, packet, paths) {
+  if (!Array.isArray(paths) || paths.some((path) => typeof path !== "string")) throw new Error("Select exact PNG attachment paths.");
+  const chosen = [...new Set(paths)];
+  if (chosen.length > 5) throw new Error("Select up to five PNG screenshots for the PDF.");
+  const selected = [];
+  for (const attachment of chosen) {
+    const item = packet.evidence.find((entry) => entry.filePaths.includes(attachment));
+    if (!item || !attachment.toLowerCase().endsWith(".png")) {
+      throw new Error(`Attachment "${attachment}" is not a PNG included in this packet.`);
+    }
+    const path = `attachments/${attachment}`;
+    const source = resolvePacketOutputPath(output, path);
+    if ((await stat(source)).size > 16 * 1024 * 1024) throw new Error("Use PNG screenshots of 16 MiB or less.");
+    const image = decodeScreenshot(await readFile(source));
+    selected.push({ ...image, path, caption: `${item.title} (${item.collectedOn || "date unavailable"})` });
+  }
+  return selected;
+}
+
+function packetPdfMarkdown(packet, screenshots) {
+  return [
+    `**${packet.workspace.organizationName}**`, "",
+    `Coverage ${packet.period.start} through ${packet.period.end} (${packet.workspace.timezone})`, "",
+    `Engagement ${packet.audit?.title || "unscoped"}`, "",
+    `Status ${packet.readiness.status}. ${packet.summary.errors} errors and ${packet.summary.warnings} warnings.`, "",
+    ...(packet.purpose === "fieldwork" ? ["Fieldwork packet. Report-date representations and closing work follow the examination.", ""] : []),
+    `Revision ${packet.revision.commit || "uncommitted"}`, "",
+    "## Evidence included", "",
+    `- ${packet.summary.controls} controls and ${packet.summary.requirements} criteria`,
+    `- ${packet.summary.filegrcRecords} operating records and ${packet.summary.evidence} evidence artifacts`,
+    `- ${packet.summary.populations} population records`, "",
+    ...(packet.populations.length ? ["## Populations", "",
+      ...packet.populations.slice(0, 12).map((item) =>
+        `- ${item.title} (${item.sourceComponent || item.sourceSystem || "source pending"}): ${item.populationCount ?? item.status}`),
+      ...(packet.populations.length > 12 ? ["- See population-index.csv for the remaining populations."] : []), ""] : []),
+    "## Find supporting material", "",
+    "- Open index.html for the full packet and review findings.",
+    "- Use population-index.csv to identify the exports available for sampling.",
+    "- Use RETRIEVAL.md for source ownership, queries, and retrieval instructions.",
+    "- Verify the bundle against SHA256SUMS before transfer.", "",
+    ...(screenshots.length ? ["## Screenshot originals", "",
+      ...screenshots.map(({ caption, path }) => `- ${caption}. [Attachment](${encodeURI(path)})`), ""] : [])
+  ].join("\n");
+}
+
+function retrievalMarkdown(packet, loaded, includedFiles) {
+  const sources = packet.sourceComponents || packet.sourceSystems || [];
+  const lines = ["# Evidence retrieval", "", `Coverage: ${packet.period.start} through ${packet.period.end}`,
+    `Time zone: ${packet.workspace.timezone}`, "",
+    "Run queries with exact boundaries, retain all pages, record fixed counts, and reconcile discrepancies before submitting.", ""];
+  for (const source of sources) {
+    lines.push(`## ${source.title}`, "", `Source ID: ${source.id}`,
+      `Evidence owners: ${source.evidenceOwnerIds.join(", ") || "Unassigned"}`, "");
+    for (const coverage of loaded.resources.filter((item) =>
+      item.type === "source-coverage" && item.componentId === source.id && item.status === "active"
+      && item.scopeResourceIds?.some((id) => id === packet.programId || id === loaded.workspace?.id
+        || packet.audit?.systemIds.includes(id)))) {
+      lines.push(`- ${coverage.title}. ${coverage.reconciliationMethod || ""}`,
+        `  Retention schedule: ${(coverage.retentionScheduleItemIds || []).join(", ") || "Unrecorded"}`);
+    }
+    for (const population of packet.populations.filter((item) => (item.sourceComponentId || item.sourceSystemId) === source.id)) {
+      lines.push(`- ${population.title} (${population.status}). ${population.queryDescription || "Confirm the report or query."}`);
+    }
+    const entry = packet.records.find((item) => item.id === source.id);
+    for (const content of entry?.contentPaths || []) {
+      const path = `content/${content.path.replace(/^data\//, "").replace(/^content\//, "")}`;
+      if (includedFiles.has(path)) lines.push(`- [Source procedure](${encodeURI(path)})`);
+    }
+    lines.push("");
+  }
+  return lines.join("\n");
 }
 
 function collectCommittedVersions(target, item, sourcePath, history) {
@@ -1370,6 +1464,8 @@ function controlIdsForRecord(record, byId, seen = new Set()) {
 
 function packetGaps({
   audit,
+  asOf,
+  fieldwork,
   byId,
   obligations,
   eventRuns,
@@ -1432,10 +1528,13 @@ function packetGaps({
   if (!audit) {
     gaps.push(gap("error", "missing-audit-scope", "Select an audit record before treating this packet as an auditor delivery."));
   } else {
-    auditGaps(gaps, audit, byId, records, start, end, model);
+    auditGaps(gaps, audit, byId, records, start, end, model, fieldwork);
   }
   for (const stage of managementPreparation?.stages || []) {
     for (const item of stage.items.filter((entry) => ["action", "later"].includes(entry.status))) {
+      const closingItem = (stage.id === "auditor" && ["signatory-authority", "subsequent-events"].includes(item.id))
+        || (stage.id === "fieldwork" && item.id === "documents-soc2-management-representation");
+      if (fieldwork && closingItem) continue;
       gaps.push(gap(
         "error",
         `management-${stage.id}-${item.id}`,
@@ -1624,8 +1723,11 @@ function packetGaps({
     }
   }
 
+  if (audit && (audit.auditKind === "soc-2-type-2" ? end >= asOf : end > asOf)) {
+    gaps.push(gap("error", "observation-period-open", `The observation period runs through ${end}. Review pending work before closing the period.`, audit.id));
+  }
   for (const item of obligations) {
-    if (item.dueWindowEnd <= end && item.status !== "complete") {
+    if (item.dueWindowEnd <= end && item.dueWindowEnd <= asOf && item.status !== "complete") {
       gaps.push(gap(
         "error",
         "missing-obligation-completion",
@@ -1771,7 +1873,7 @@ function controlNeedsExternalEvidence(control, model) {
   return !families.length || families.some((family) => family.filegrcManaged !== true);
 }
 
-function auditGaps(gaps, audit, byId, records, start, end, model) {
+function auditGaps(gaps, audit, byId, records, start, end, model, fieldwork) {
   const program = byId.get(audit.programId);
   if (modelSupports(model, "program-scope") && program?.assuranceGoal !== audit.auditKind) {
     gaps.push(gap("error", "audit-program-goal-mismatch", `${audit.title} is ${audit.auditKind}, but its Program goal is ${program?.assuranceGoal || "missing"}. Align the management objective with the formal engagement before delivery.`, audit.id));
@@ -1925,7 +2027,7 @@ function auditGaps(gaps, audit, byId, records, start, end, model) {
   const requiredDocuments = [
     ["systemDescriptionDocumentId", "management's system description"],
     ["managementAssertionDocumentId", "management's assertion"],
-    ["managementRepresentationDocumentId", "management representation letter"]
+    ...(!fieldwork ? [["managementRepresentationDocumentId", "management representation letter"]] : [])
   ];
   if (audit.auditKind === "soc-2-type-2") {
     requiredDocuments.splice(2, 0, ["periodCompletenessDocumentId", "period completeness statement"]);
@@ -1942,7 +2044,7 @@ function auditGaps(gaps, audit, byId, records, start, end, model) {
       gaps.push(gap("error", `unapproved-${field}`, `${document.title} is not active with approval and effective dates.`, document.id));
     }
   }
-  if (["issued", "delivered", "complete"].includes(audit.status)) {
+  if (!fieldwork && ["issued", "delivered", "complete"].includes(audit.status)) {
     const reportEvidence = audit.reportEvidenceId ? byId.get(audit.reportEvidenceId) : null;
     if (!reportEvidence) {
       gaps.push(gap("error", "missing-audit-report", `${audit.title} does not link the final service auditor report.`, audit.id));
@@ -1954,7 +2056,7 @@ function auditGaps(gaps, audit, byId, records, start, end, model) {
       gaps.push(gap("error", "missing-audit-opinion", `${audit.title} does not record the issued opinion and opinion date.`, audit.id));
     }
   }
-  if (modelSupports(model, "program-scope") && ["report-draft", "issued", "delivered", "complete"].includes(audit.status)) {
+  if (!fieldwork && modelSupports(model, "program-scope") && ["report-draft", "issued", "delivered", "complete"].includes(audit.status)) {
     const subsequentEventsIssue = subsequentEventsReviewIssue(audit);
     if (subsequentEventsIssue) {
       gaps.push(gap("error", subsequentEventsIssue.code, subsequentEventsIssue.message, audit.id));
@@ -1964,7 +2066,7 @@ function auditGaps(gaps, audit, byId, records, start, end, model) {
       gaps.push(gap("error", signatoryIssue.code, signatoryIssue.message, audit.id));
     }
   }
-  if (audit.status === "complete") {
+  if (!fieldwork && audit.status === "complete") {
     const representation = byId.get(audit.managementRepresentationDocumentId);
     const signedRepresentation = (representation?.evidenceIds || [])
       .map((id) => byId.get(id))
@@ -2061,6 +2163,7 @@ function evidenceSummary(record, byId, revisionIsValid) {
     timezone: record.timezone || null,
     queryDescription: record.queryDescription || null,
     populationCount: record.populationCount ?? null,
+    populationFilePath: record.populationFilePath || null,
     completenessValidation: record.completenessValidation || null,
     accuracyValidation: record.accuracyValidation || null,
     capture: record.capture || null,
@@ -2091,6 +2194,7 @@ function populationSummary(record, byId) {
     status: record.status,
     auditId: record.auditId,
     populationKind: record.populationKind,
+    populationKey: record.populationKey || null,
     coverage: record.coverage || null,
     periodStart: coverageStart(record.coverage),
     periodEnd: coverageEnd(record.coverage),
@@ -2157,8 +2261,6 @@ function populationGaps(gaps, audit, populations, byId, model) {
     const matching = currentPopulations.filter((population) => population.populationKind === template.kind);
     if (!matching.length) {
       gaps.push(gap("error", "missing-audit-population", `${audit.title} is missing the ${template.title} population.`, audit.id));
-    } else if (matching.length > 1) {
-      gaps.push(gap("error", "duplicate-audit-population", `${audit.title} has more than one ${template.title} population.`, audit.id));
     }
   }
   for (const population of currentPopulations) {
@@ -2246,9 +2348,13 @@ function recordSummary(record) {
   return record ? { id: record.id, type: record.type, title: record.title, status: record.status } : null;
 }
 
+export function packetReadyForDelivery(packet) {
+  return ["delivery-ready", "fieldwork-ready"].includes(packet.readiness.status);
+}
+
 function packetMarkdown(packet) {
   const v4 = modelSupports(packet.dataModelVersion, "component-sources");
-  const readiness = packet.readiness.status === "delivery-ready"
+  const readiness = packetReadyForDelivery(packet)
     ? "filegrc management checks passed. The engagement team still determines whether the evidence is sufficient and appropriate."
     : `${packet.readiness.errors} errors and ${packet.readiness.warnings} warnings require review. This is a draft packet.`;
   const periodLabel = packet.period.basis === "as-of"
@@ -2258,6 +2364,7 @@ function packetMarkdown(packet) {
     `# Evidence packet: ${periodLabel}`,
     "",
     `Status: ${packet.readiness.status}`,
+    ...(packet.purpose === "fieldwork" ? ["Fieldwork packet. Report-date representations and closing work follow the examination."] : []),
     `Workspace: ${packet.workspace.organizationName}`,
     `Revision: ${packet.revision.commit || "uncommitted"}`,
     `Generated: ${packet.generatedAt}`,
@@ -2273,6 +2380,7 @@ function packetMarkdown(packet) {
     "",
     `- ${packet.summary.filegrcRecords} filegrc Evidence records`,
     `- ${packet.summary.obligationOccurrences} recurring obligation occurrences`,
+    ...(packet.pendingObligations?.length ? [`- ${packet.pendingObligations.length} recurring obligations with future deadlines`] : []),
     `- ${packet.summary.eventRuns} event runs`,
     `- ${packet.summary.evidence} ${v4 ? "Evidence Artifact" : "External Evidence"} records`,
     `- ${packet.summary.populations} reconciled or planned populations`,
@@ -2296,7 +2404,7 @@ function packetMarkdown(packet) {
   return lines.join("\n");
 }
 
-function packetHtml(packet) {
+function packetHtml(packet, includePdf) {
   const v4 = modelSupports(packet.dataModelVersion, "component-sources");
   const artifactLabel = v4 ? "Evidence Artifact" : "External Evidence";
   const section = (title, body) => `<section><h2>${escapeHtml(title)}</h2>${body}</section>`;
@@ -2346,13 +2454,15 @@ function packetHtml(packet) {
   const documentLifecycles = packet.documentLifecycles?.length
     ? `<p><a href="document-lifecycle-index.csv">Download Document lifecycle index CSV</a></p><table><thead><tr><th>Document</th><th>Audit role</th><th>Approval</th><th>Activation</th></tr></thead><tbody>${packet.documentLifecycles.map((document) => `<tr><td><a href="records/document/${encodeURIComponent(document.id)}.json">${escapeHtml(document.title)}</a><small>${escapeHtml(document.status)} · ${escapeHtml(document.workflowScope || "scope not recorded")}</small></td><td>${document.roles.map(escapeHtml).join("<br>")}</td><td>${escapeHtml(document.approvedOn || "Not approved")}<small>${document.approvers.map(escapeHtml).join(", ") || "No approver recorded"}</small></td><td>${escapeHtml(document.activatedOn || "Not activated")}<small>${document.activators.map(escapeHtml).join(", ") || "No activator recorded"}${document.effectiveOn ? ` · effective ${escapeHtml(document.effectiveOn)}` : ""}</small></td></tr>`).join("")}</tbody></table>`
     : "<p>No governed engagement Documents were linked to this audit.</p>";
-  const readinessLabel = packet.readiness.status === "delivery-ready" ? "filegrc management checks passed" : "Draft, do not deliver";
+  const readinessLabel = packetReadyForDelivery(packet)
+    ? packet.purpose === "fieldwork" ? "Ready for fieldwork" : "Management checks passed"
+    : "Draft, do not deliver";
   const packetDate = packet.period.basis === "as-of"
     ? `As of ${escapeHtml(packet.period.start)}`
     : `${escapeHtml(packet.period.start)} through ${escapeHtml(packet.period.end)}`;
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Evidence packet</title><style>
 body{font:14px/1.5 system-ui,sans-serif;color:#161825;max-width:1120px;margin:auto;padding:40px;background:#f7f8fc}header,section{background:#fff;border:1px solid #dfe3ef;border-radius:10px;padding:24px;margin:14px 0}h1,h2{margin-top:0}h1{font-size:26px}h2{font-size:17px}ul{padding-left:20px}li{margin:8px 0}small{display:block;color:#656c7e}.attachment{margin-right:10px;font-size:12px}.error{color:#8a2f28}.warning{color:#76500d}.readiness{display:inline-block;padding:5px 9px;border-radius:999px;background:#f7e4e2;color:#7a2520;font-weight:700}.readiness.ready{background:#e2f1e8;color:#245d3b}table{width:100%;border-collapse:collapse}th,td{padding:9px;border:1px solid #dfe3ef;text-align:left;vertical-align:top}code{overflow-wrap:anywhere}dl{display:grid;grid-template-columns:max-content 1fr;gap:8px 16px}dt{font-weight:700}dd{margin:0}
-</style></head><body><header><p>SOC 2 evidence packet</p><span class="readiness ${packet.readiness.status === "delivery-ready" ? "ready" : ""}">${escapeHtml(readinessLabel)}</span><h1>${packetDate}</h1><p>${escapeHtml(packet.workspace.organizationName)} · revision <code>${escapeHtml(packet.revision.commit || "uncommitted")}</code></p></header>${section("Engagement scope", engagement)}${section("Review status", gaps)}${modelSupports(packet.dataModelVersion, "governed-document-activation") ? section("Document lifecycle", documentLifecycles) : ""}${section("Control coverage", controlCoverage)}${section(v4 ? "Source Components" : "Systems of record", sourceSystems)}${packet.period.basis === "period" ? section("Management population reconciliation", populations) : ""}${packet.period.basis === "period" ? section("Recurring obligation coverage", obligations) : ""}${packet.period.basis === "period" ? section("Event workflow coverage", eventRuns) : ""}${section("Policies", links(packet.policies))}${section("filegrc Evidence", filegrcRecords)}${section(v4 ? "Evidence Artifacts" : "External Evidence", evidence)}${section("Integrity and history", "<p>Verify all transferred files with <code>SHA256SUMS</code>. Committed prior versions are under <code>history/</code> with an index that records their source paths and Git metadata.</p>")}</body></html>`;
+</style></head><body><header><p>SOC 2 evidence packet</p><span class="readiness ${packetReadyForDelivery(packet) ? "ready" : ""}">${escapeHtml(readinessLabel)}</span><h1>${packetDate}</h1><p>${escapeHtml(packet.workspace.organizationName)} · revision <code>${escapeHtml(packet.revision.commit || "uncommitted")}</code></p>${packet.purpose === "fieldwork" ? "<p>Fieldwork packet. Report-date representations and closing work follow the examination.</p>" : ""}<p><a href="RETRIEVAL.md">Evidence retrieval guide</a>${includePdf ? ' · <a href="packet.pdf">Packet PDF</a>' : ""}</p></header>${section("Engagement scope", engagement)}${section("Review status", gaps)}${modelSupports(packet.dataModelVersion, "governed-document-activation") ? section("Document lifecycle", documentLifecycles) : ""}${section("Control coverage", controlCoverage)}${section(v4 ? "Source Components" : "Systems of record", sourceSystems)}${packet.period.basis === "period" ? section("Management population reconciliation", populations) : ""}${packet.period.basis === "period" ? section("Recurring obligation coverage", obligations) : ""}${packet.period.basis === "period" ? section("Event workflow coverage", eventRuns) : ""}${section("Policies", links(packet.policies))}${section("filegrc Evidence", filegrcRecords)}${section(v4 ? "Evidence Artifacts" : "External Evidence", evidence)}${section("Integrity and history", "<p>Verify all transferred files with <code>SHA256SUMS</code>. Committed prior versions are under <code>history/</code> with an index that records their source paths and Git metadata.</p>")}</body></html>`;
 }
 
 async function writePacketFile(output, relativePath, source, files) {
