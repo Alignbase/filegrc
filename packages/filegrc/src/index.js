@@ -154,3 +154,5 @@ export { scaffoldRetentionApplication, saveRetentionApplication, retentionApplic
 export { scaffoldObligationRuleCorrection, previewObligationRuleCorrection, correctObligationRule } from "./obligation-rule-correction.js";
 
 export { resolveAssessmentCoverage, classifyTemporalDiagnostic, reclassifyTemporalValidation } from "./temporal-diagnostics.js";
+
+export { createPreparedValidation, validationClockKey } from "./prepared-validation.js";

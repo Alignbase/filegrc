@@ -496,7 +496,7 @@ function topbar(route) {
             : route.name === "list" && route.type === "document"
               ? documentListTitle(route.params)
               : state.model.resources[route.type]?.pluralTitle || "FileGRC";
-  const repositoryLoading = state.sections?.repository !== "complete";
+  const repositoryLoading = Boolean(state.repository?.loading);
   const repositoryError = state.sections?.repository === "error";
   const repositoryLabel = repositoryError
     ? "Git check failed"
@@ -512,7 +512,7 @@ function topbar(route) {
     : state.repository?.mode === "trunk"
     ? repositoryStatusTone(state.repository.status)
     : state.git.clean ? "good" : "warn";
-  const validationLoading = state.sections?.repository !== "complete";
+  const validationLoading = Boolean(state.validation?.loading);
   const validationTone = repositoryError ? "warn" : validationLoading ? "neutral" : state.validation.ok ? "good" : "bad";
   const validationLabel = repositoryError ? "Data check failed" : validationLoading ? "Checking data" : state.validation.ok ? "Data valid" : state.validation.counts.errors + " validation errors";
   const programs = resourcesOfType("program").filter(({ record }) => record.status !== "retired");
@@ -528,7 +528,7 @@ function topbar(route) {
 function topbarProgramReadiness() {
   if (state.sections?.program !== "complete") {
     const loading = state.sections?.program !== "error";
-    const label = loading ? '<span class="spinner" aria-hidden="true"></span><span class="sr-only">Loading</span>' : "View";
+    const label = loading ? "Checking" : "View";
     return '<a class="topbar-readiness' + (loading ? ' is-loading' : '') + '" href="#/"' + (loading ? ' aria-busy="true"' : '') + '><span class="topbar-readiness-copy"><span>Program readiness</span><strong>' + label + '</strong></span><span class="progress" aria-hidden="true"><span style="width:0%"></span></span></a>';
   }
   const progress = dashboardProgramReadiness(state.programReadiness);
@@ -4322,6 +4322,25 @@ async function loadResourceHistory(type, id) {
   resourceDetailRequests.set(key, request);
   return request;
 }
+
+let checkingWorkspaceState = false;
+setInterval(async () => {
+  if (checkingWorkspaceState || document.hidden || !state?.stateToken || document.querySelector("dialog[open], form:focus-within")) return;
+  const token = state.stateToken;
+  checkingWorkspaceState = true;
+  try {
+    const response = await fetch("/api/state/current?token=" + encodeURIComponent(token));
+    if (response.status !== 409 || state.stateToken !== token || document.querySelector("dialog[open], form:focus-within")) return;
+    await refreshExpiredAppState(token);
+    render();
+    loadStateForRoute();
+    scheduleRepositorySyncPoll();
+  } catch {
+    // A missed background check is retried while the tab remains open.
+  } finally {
+    checkingWorkspaceState = false;
+  }
+}, 10_000);
 
 function refreshExpiredAppState(expectedToken) {
   if (expiredStateRefresh) {

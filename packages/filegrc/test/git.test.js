@@ -158,9 +158,10 @@ test("tokenized section and detail requests keep Git subprocess work bounded", a
 
   // Each live repository signature also reads effective configuration and the
   // attributes-file location and in-tree attribute inputs; those safety reads
-  // remain outside the cache (seven subprocesses per verification).
+  // remain outside the cache (seven subprocesses per verification). Bootstrap
+  // also reads the Git summary up front so navigation need not await validation.
   const bootstrap = await (await fetch(`${served.url}/api/state/bootstrap`)).json();
-  assert.ok(calls.length <= 14, `expected at most 14 Git subprocesses for bootstrap, received ${calls.length}: ${calls.join(", ")}`);
+  assert.ok(calls.length <= 20, `expected at most 20 Git subprocesses for bootstrap, received ${calls.length}: ${calls.join(", ")}`);
 
   calls = [];
   const coldDetail = await fetch(`${served.url}/api/resource/person/person-owner?history=false&token=${encodeURIComponent(bootstrap.stateToken)}`);
@@ -187,7 +188,7 @@ test("tokenized section and detail requests keep Git subprocess work bounded", a
 
   calls = [];
   const sectionBootstrap = await (await fetch(`${served.url}/api/state/bootstrap`)).json();
-  assert.ok(calls.length <= 14, `expected at most 14 Git subprocesses for section bootstrap, received ${calls.length}: ${calls.join(", ")}`);
+  assert.ok(calls.length <= 20, `expected at most 20 Git subprocesses for section bootstrap, received ${calls.length}: ${calls.join(", ")}`);
   calls = [];
   const firstProgram = await fetch(`${served.url}/api/state/program?token=${encodeURIComponent(sectionBootstrap.stateToken)}`);
   assert.equal(firstProgram.status, 200);
@@ -200,7 +201,7 @@ test("tokenized section and detail requests keep Git subprocess work bounded", a
 
   calls = [];
   const homeBootstrap = await (await fetch(`${served.url}/api/state/bootstrap`)).json();
-  assert.ok(calls.length <= 14, `expected at most 14 Git subprocesses for home bootstrap, received ${calls.length}: ${calls.join(", ")}`);
+  assert.ok(calls.length <= 20, `expected at most 20 Git subprocesses for home bootstrap, received ${calls.length}: ${calls.join(", ")}`);
   const homeSections = ["repository", "program", "obligations", "workflow"];
   calls = [];
   const coldHome = await Promise.all(homeSections.map((section) => (

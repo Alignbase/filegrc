@@ -1673,7 +1673,7 @@ export async function getRepositoryStateSignature(
         error: background.error ?? null,
       }
     : null;
-  return createHash("sha256")
+  const sourceHash = createHash("sha256")
     .update(status)
     .update("\0")
     .update(refs)
@@ -1683,11 +1683,15 @@ export async function getRepositoryStateSignature(
     .update(repositoryOperationFromDirectory(gitDirectory.trim()) || "")
     .update("\0")
     .update(await repositoryCalculationConfiguration(root, gitDirectory.trim(), topLevel))
-    .update("\0")
+    .update("\0");
+  const signature = sourceHash.copy()
     .update(JSON.stringify(backgroundState))
     .update("\0")
     .update(lastSuccessfulSynchronizations.get(root) || "")
     .digest("hex");
+  return options.includeValidationSignature
+    ? { signature, validationSignature: sourceHash.digest("hex") }
+    : signature;
 }
 
 async function repositoryCalculationConfiguration(root, gitDirectory, topLevel) {
