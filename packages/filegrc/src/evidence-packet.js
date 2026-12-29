@@ -1,3 +1,5 @@
+import { buildPacketNarrative } from "./packet-narrative.js";
+import { populationRowsPath } from "./population-rows.js";
 import { renderDocument } from "./document-pdf.js";
 import { decodeScreenshot } from "./pdf-screenshot.js";
 import { assessedApprovalProjection } from "./approval-change-assessment.js";
@@ -845,7 +847,6 @@ export async function writeEvidencePacket(input, packet, options = {}) {
     await writePacketFile(output, "manifest.json", `${JSON.stringify(packet, null, 2)}\n`, files);
     await writePacketFile(output, "README.md", packetMarkdown(packet), files);
     const includePdf = Boolean(options.pdf || options.screenshotPaths?.length);
-    await writePacketFile(output, "index.html", packetHtml(packet, includePdf), files);
     await writePacketFile(output, "control-matrix.csv", controlMatrixCsv(packet), files);
     if (modelSupports(packet.dataModelVersion, "governed-document-activation")) {
       await writePacketFile(output, "document-lifecycle-index.csv", documentLifecycleIndexCsv(packet), files);
@@ -900,10 +901,23 @@ export async function writeEvidencePacket(input, packet, options = {}) {
         await copyPacketFile(resolveDataPath(validation.loaded.root, path), output, join("attachments", path), files);
       }
     }
-    await writePacketFile(output, "RETRIEVAL.md", retrievalMarkdown(packet, validation.loaded, new Set(files)), files);
+    const includedFiles = new Set(files);
+    const narrative = await buildPacketNarrative(packet, byId, async (record) => {
+      const paths = markdownEntries(validation.loaded.model, record)
+        .map(({ path }) => `content/${path.replace(/^content\//, "")}`)
+        .filter((path) => includedFiles.has(path));
+      return Promise.all(paths.map(async (path) => ({
+        path, source: await readFile(resolvePacketOutputPath(output, path), "utf8")
+      })));
+    });
+    const narrativeContext = `${packetCoverageLabel(packet)}. ${packet.purpose} packet, ${packet.readiness.status}.\n\n`;
+    await writePacketFile(output, "AUDIT-OVERVIEW.md", `# ${packet.workspace.organizationName} · Audit overview\n\n${narrativeContext}${narrative.overview}\n`, files);
+    await writePacketFile(output, "CONTROL-NARRATIVE.md", `# Control narrative\n\n${narrativeContext}${narrative.controls}\n`, files);
+    await writePacketFile(output, "index.html", packetHtml(packet, includePdf, narrative), files);
+    await writePacketFile(output, "RETRIEVAL.md", retrievalMarkdown(packet, validation.loaded, includedFiles), files);
     if (includePdf) {
       const screenshots = await selectedScreenshots(output, packet, options.screenshotPaths || []);
-      const source = packetPdfMarkdown(packet, screenshots);
+      const source = packetPdfMarkdown(packet, screenshots, narrative);
       await writePacketFile(output, "packet.pdf", renderDocument({ title: "Audit evidence packet", source, screenshots }), files);
     }
     const historyIndex = [];
@@ -973,14 +987,21 @@ async function selectedScreenshots(output, packet, paths) {
   return selected;
 }
 
-function packetPdfMarkdown(packet, screenshots) {
+function packetCoverageLabel(packet) {
+  const { basis, start, end } = packet.period;
+  const dates = basis === "as-of" ? `As of ${start}` : `Coverage ${start} through ${end}`;
+  return `${dates} (${packet.workspace.timezone})`;
+}
+
+function packetPdfMarkdown(packet, screenshots, narrative) {
   return [
     `**${packet.workspace.organizationName}**`, "",
-    `Coverage ${packet.period.start} through ${packet.period.end} (${packet.workspace.timezone})`, "",
+    packetCoverageLabel(packet), "",
     `Engagement ${packet.audit?.title || "unscoped"}`, "",
     `Status ${packet.readiness.status}. ${packet.summary.errors} errors and ${packet.summary.warnings} warnings.`, "",
     ...(packet.purpose === "fieldwork" ? ["Fieldwork packet. Report-date representations and closing work follow the examination.", ""] : []),
     `Revision ${packet.revision.commit || "uncommitted"}`, "",
+    narrative.overview, "",
     "## Evidence included", "",
     `- ${packet.summary.controls} controls and ${packet.summary.requirements} criteria`,
     `- ${packet.summary.filegrcRecords} operating records and ${packet.summary.evidence} evidence artifacts`,
@@ -994,6 +1015,7 @@ function packetPdfMarkdown(packet, screenshots) {
     "- Use population-index.csv to identify the exports available for sampling.",
     "- Use RETRIEVAL.md for source ownership, queries, and retrieval instructions.",
     "- Verify the bundle against SHA256SUMS before transfer.", "",
+    "# Control narrative", "", narrative.controls, "",
     ...(screenshots.length ? ["## Screenshot originals", "",
       ...screenshots.map(({ caption, path }) => `- ${caption}. [Attachment](${encodeURI(path)})`), ""] : [])
   ].join("\n");
@@ -2404,7 +2426,7 @@ function packetMarkdown(packet) {
   return lines.join("\n");
 }
 
-function packetHtml(packet, includePdf) {
+function packetHtml(packet, includePdf, narrative) {
   const v4 = modelSupports(packet.dataModelVersion, "component-sources");
   const artifactLabel = v4 ? "Evidence Artifact" : "External Evidence";
   const section = (title, body) => `<section><h2>${escapeHtml(title)}</h2>${body}</section>`;
@@ -2412,7 +2434,7 @@ function packetHtml(packet, includePdf) {
     ? `<ul>${items.map((item) => `<li><a href="records/${encodeURIComponent(item.type)}/${encodeURIComponent(item.id)}.json">${escapeHtml(item.title)}</a><small>${escapeHtml(item.type)}</small></li>`).join("")}</ul>`
     : "<p>None.</p>";
   const gaps = packet.gaps.length
-    ? `<ul>${packet.gaps.map((item) => `<li class="${item.severity}"><strong>${escapeHtml(item.severity)}</strong> ${escapeHtml(item.message)}</li>`).join("")}</ul>`
+    ? `<details><summary>Open all ${packet.gaps.length} review items</summary><ul>${packet.gaps.map((item) => `<li class="${item.severity}"><strong>${escapeHtml(item.severity)}</strong> ${escapeHtml(item.message)}</li>`).join("")}</ul></details>`
     : "<p>filegrc management checks passed. The engagement team still evaluates sufficiency and appropriateness.</p>";
   const engagementDate = packet.period.basis === "as-of"
     ? `As of ${escapeHtml(packet.period.start)}`
@@ -2432,8 +2454,16 @@ function packetHtml(packet, includePdf) {
   const sourceSystems = packetSources.length
     ? `<p><a href="${sourceIndex}">Download source ${v4 ? "Component" : "System"} index CSV</a></p><table><thead><tr><th>${v4 ? "Source Component" : "System of record"}</th><th>Evidence roles</th><th>Audit relationship</th><th>Evidence</th></tr></thead><tbody>${packetSources.map((item) => `<tr><td><a href="records/${encodeURIComponent(item.resourceType)}/${encodeURIComponent(item.id)}.json">${escapeHtml(item.title)}</a><small>${escapeHtml(item.status)}</small></td><td>${item.evidenceSourceKinds.map(escapeHtml).join("<br>") || "No evidence role recorded"}</td><td>${item.inAuditScope ? (v4 ? "Supports an in-scope System" : "In-scope system") : "Evidence source"}</td><td>${item.evidenceIds.length}</td></tr>`).join("")}</tbody></table><p><a href="${artifactIndex}">Download ${artifactLabel} delivery index CSV</a></p>`
     : `<p>No source ${v4 ? "Components" : "Systems"} were cataloged.</p>`;
+  const evidenceById = new Map(packet.evidence.map((item) => [item.id, item]));
   const populations = packet.populations.length
-    ? `<p><a href="population-index.csv">Download population index CSV</a></p><table><thead><tr><th>Population</th><th>Period and source</th><th>Count</th><th>Reconciliation</th></tr></thead><tbody>${packet.populations.map((item) => `<tr><td><a href="records/audit-population/${encodeURIComponent(item.id)}.json">${escapeHtml(item.title)}</a><small>${escapeHtml(item.status)} · ${escapeHtml(item.populationKind)}</small></td><td>${escapeHtml(item.periodStart)} through ${escapeHtml(item.periodEnd)}<small>${escapeHtml(item.source || "No authoritative source recorded")}</small></td><td>${item.populationCount ?? "Not recorded"}</td><td>${escapeHtml(item.conclusion || item.notApplicableReason || "Not complete")}</td></tr>`).join("")}</tbody></table>`
+    ? `<p><a href="population-index.csv">Download population index CSV</a></p><table><thead><tr><th>Population</th><th>Coverage and extraction</th><th>Management reconciliation</th><th>Fixed export</th></tr></thead><tbody>${packet.populations.map((item) => {
+      const artifact = evidenceById.get(item.sourceEvidenceId);
+      const path = populationRowsPath(artifact);
+      const exportLink = path
+        ? `<a href="attachments/${path.split("/").map(encodeURIComponent).join("/")}">${escapeHtml(basename(path))}</a>`
+        : artifact ? `<a href="${artifactIndex}">See evidence delivery index</a>` : "Export pending";
+      return `<tr><td><a href="records/audit-population/${encodeURIComponent(item.id)}.json">${escapeHtml(item.title)}</a><small>${escapeHtml(item.status)}</small></td><td>${escapeHtml(item.periodStart)} through ${escapeHtml(item.periodEnd)}<small>${escapeHtml(item.sourceComponent || item.sourceSystem || "Source not selected")}${item.timezone ? ` · ${escapeHtml(item.timezone)}` : ""}</small>${item.queryDescription ? `<details><summary>Query or report parameters</summary><p>${escapeHtml(item.queryDescription)}</p></details>` : ""}</td><td>${item.populationCount ?? "Count pending"}<small>${escapeHtml(item.conclusion || item.notApplicableReason || "Reconciliation pending")}${item.reconciledOn ? ` · ${escapeHtml(item.reconciledOn)}` : ""}</small></td><td>${exportLink}</td></tr>`;
+    }).join("")}</tbody></table>`
     : "<p>No audit populations were selected.</p>";
   const eventRuns = packet.eventRuns.length
     ? packet.eventRuns.map((run) => `<article><h3><a href="records/obligation-event/${encodeURIComponent(run.id)}.json">${escapeHtml(run.title)}</a></h3><p>${escapeHtml(run.occurredAt || run.occurredOn)} · ${escapeHtml(run.status)} · ${run.completeCount} of ${run.actions.length} complete</p><table><thead><tr><th>Required action</th><th>Policy cutoff</th><th>Status</th></tr></thead><tbody>${run.actions.map((action) => `<tr><td><a href="records/action-item/${encodeURIComponent(action.actionItemId)}.json">${escapeHtml(action.title)}</a></td><td>${escapeHtml(action.dueWindowEndAt || action.dueWindowEnd)}</td><td>${escapeHtml(action.status)}</td></tr>`).join("")}</tbody></table></article>`).join("")
@@ -2461,8 +2491,8 @@ function packetHtml(packet, includePdf) {
     ? `As of ${escapeHtml(packet.period.start)}`
     : `${escapeHtml(packet.period.start)} through ${escapeHtml(packet.period.end)}`;
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Evidence packet</title><style>
-body{font:14px/1.5 system-ui,sans-serif;color:#161825;max-width:1120px;margin:auto;padding:40px;background:#f7f8fc}header,section{background:#fff;border:1px solid #dfe3ef;border-radius:10px;padding:24px;margin:14px 0}h1,h2{margin-top:0}h1{font-size:26px}h2{font-size:17px}ul{padding-left:20px}li{margin:8px 0}small{display:block;color:#656c7e}.attachment{margin-right:10px;font-size:12px}.error{color:#8a2f28}.warning{color:#76500d}.readiness{display:inline-block;padding:5px 9px;border-radius:999px;background:#f7e4e2;color:#7a2520;font-weight:700}.readiness.ready{background:#e2f1e8;color:#245d3b}table{width:100%;border-collapse:collapse}th,td{padding:9px;border:1px solid #dfe3ef;text-align:left;vertical-align:top}code{overflow-wrap:anywhere}dl{display:grid;grid-template-columns:max-content 1fr;gap:8px 16px}dt{font-weight:700}dd{margin:0}
-</style></head><body><header><p>SOC 2 evidence packet</p><span class="readiness ${packetReadyForDelivery(packet) ? "ready" : ""}">${escapeHtml(readinessLabel)}</span><h1>${packetDate}</h1><p>${escapeHtml(packet.workspace.organizationName)} · revision <code>${escapeHtml(packet.revision.commit || "uncommitted")}</code></p>${packet.purpose === "fieldwork" ? "<p>Fieldwork packet. Report-date representations and closing work follow the examination.</p>" : ""}<p><a href="RETRIEVAL.md">Evidence retrieval guide</a>${includePdf ? ' · <a href="packet.pdf">Packet PDF</a>' : ""}</p></header>${section("Engagement scope", engagement)}${section("Review status", gaps)}${modelSupports(packet.dataModelVersion, "governed-document-activation") ? section("Document lifecycle", documentLifecycles) : ""}${section("Control coverage", controlCoverage)}${section(v4 ? "Source Components" : "Systems of record", sourceSystems)}${packet.period.basis === "period" ? section("Management population reconciliation", populations) : ""}${packet.period.basis === "period" ? section("Recurring obligation coverage", obligations) : ""}${packet.period.basis === "period" ? section("Event workflow coverage", eventRuns) : ""}${section("Policies", links(packet.policies))}${section("filegrc Evidence", filegrcRecords)}${section(v4 ? "Evidence Artifacts" : "External Evidence", evidence)}${section("Integrity and history", "<p>Verify all transferred files with <code>SHA256SUMS</code>. Committed prior versions are under <code>history/</code> with an index that records their source paths and Git metadata.</p>")}</body></html>`;
+body{font:14px/1.5 system-ui,sans-serif;color:#161825;max-width:1120px;margin:auto;padding:clamp(12px,4vw,40px);background:#f7f8fc}header,section{background:#fff;border:1px solid #dfe3ef;border-radius:10px;padding:24px;margin:14px 0}h1,h2{margin-top:0}h1{font-size:26px}h2{font-size:17px}ul{padding-left:20px}li{margin:8px 0}small{display:block;color:#656c7e}.attachment{margin-right:10px;font-size:12px}.error{color:#8a2f28}.warning{color:#76500d}.readiness{display:inline-block;padding:5px 9px;border-radius:999px;background:#f7e4e2;color:#7a2520;font-weight:700}.readiness.ready{background:#e2f1e8;color:#245d3b}table{width:100%;border-collapse:collapse}th,td{padding:9px;border:1px solid #dfe3ef;text-align:left;vertical-align:top}code{overflow-wrap:anywhere}dl{display:grid;grid-template-columns:max-content 1fr;gap:8px 16px}dt{font-weight:700}dd{margin:0}summary{cursor:pointer;font-weight:600}h3{font-size:16px}p,td{overflow-wrap:anywhere}
+</style></head><body><header><p>SOC 2 evidence packet</p><span class="readiness ${packetReadyForDelivery(packet) ? "ready" : ""}">${escapeHtml(readinessLabel)}</span><h1>${packetDate}</h1><p>${escapeHtml(packet.workspace.organizationName)} · revision <code>${escapeHtml(packet.revision.commit || "uncommitted")}</code></p>${packet.purpose === "fieldwork" ? "<p>Fieldwork packet. Report-date representations and closing work follow the examination.</p>" : ""}<p><a href="AUDIT-OVERVIEW.md">Audit overview</a> · <a href="#control-narrative">Control narrative</a> · <a href="RETRIEVAL.md">Evidence retrieval guide</a>${includePdf ? ' · <a href="packet.pdf">Packet PDF</a>' : ""}</p></header>${section("Engagement scope", engagement)}${narrative.overviewHtml ? section("Company and program overview", narrative.overviewHtml) : ""}${section("Review status", gaps)}${modelSupports(packet.dataModelVersion, "governed-document-activation") ? section("Document lifecycle", documentLifecycles) : ""}${section("Control coverage", controlCoverage)}${narrative.controlsHtml ? `<section id="control-narrative"><h2>Control narrative</h2><p><a href="CONTROL-NARRATIVE.md">Download the control narrative</a></p><details><summary>Read control implementation and operating proof</summary>${narrative.controlsHtml}</details></section>` : ""}${section(v4 ? "Source Components" : "Systems of record", sourceSystems)}${packet.period.basis === "period" ? section("Management population reconciliation", populations) : ""}${packet.period.basis === "period" ? section("Recurring obligation coverage", obligations) : ""}${packet.period.basis === "period" ? section("Event workflow coverage", eventRuns) : ""}${section("Policies", links(packet.policies))}${section("filegrc Evidence", filegrcRecords)}${section(v4 ? "Evidence Artifacts" : "External Evidence", evidence)}${section("Integrity and history", "<p>Verify all transferred files with <code>SHA256SUMS</code>. Committed prior versions are under <code>history/</code> with an index that records their source paths and Git metadata.</p>")}</body></html>`;
 }
 
 async function writePacketFile(output, relativePath, source, files) {

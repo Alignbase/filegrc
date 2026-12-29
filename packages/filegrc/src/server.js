@@ -24,7 +24,6 @@ import { activateDocuments, activateGovernedContent } from "./document-activatio
 import { createNextAuditCycle, planNextAuditCycle } from "./audit-transition.js";
 import { applyApplicabilityReviewWithContext, planApplicabilityReview } from "./batch-review.js";
 import { applyCollectionReview, planCollectionReview } from "./collection-review.js";
-import { generateEvidencePacket, prepareEvidencePacket } from "./evidence-packet.js";
 import { FAVICON_PNG, LOGO_MARK_PNG } from "./favicon.js";
 import {
   addEvidenceAttachment,
@@ -115,6 +114,24 @@ export function createFilegrcServer(input = process.cwd(), options = {}) {
   let activeStateMutations = 0;
   let stateMutationWaiters = [];
   const calculator = createStateCalculator();
+  // Packet history and PDF rendering perform synchronous work. Keep a separate
+  // worker so exporting a packet does not starve live state verification.
+  const packetCalculator = createStateCalculator();
+  let packetBusy = false;
+  async function runPacket(calculate) {
+    if (packetBusy) {
+      const error = new Error("An evidence packet is already being prepared. Retry when it finishes.");
+      error.code = "FILEGRC_STATE_CAPACITY";
+      throw error;
+    }
+    packetBusy = true;
+    try {
+      return await calculate();
+    } finally {
+      packetBusy = false;
+    }
+  }
+  const calculatePacket = (root, options) => packetCalculator.calculate("packet", null, "packet", { root, ...options });
   const server = createHttpServer(async (request, response) => {
     const requestStarted = performance.now();
     if (timingEnabled()) {
@@ -700,12 +717,13 @@ export function createFilegrcServer(input = process.cwd(), options = {}) {
         return json(response, 200, result);
       }
       if (request.method === "GET" && url.pathname === "/api/evidence-packet") {
-        const packet = await prepareEvidencePacket(input, {
+        if (!sameOriginBrowserRead(request)) return json(response, 403, { error: "Cross-origin evidence packet requests are not allowed." });
+        const packet = await runPacket(() => calculatePacket(input, {
           start: url.searchParams.get("start"),
           end: url.searchParams.get("end"),
           auditId: url.searchParams.get("auditId") || undefined,
           programId: url.searchParams.get("programId") || undefined
-        });
+        }));
         if (url.searchParams.get("screenshots") === "true") {
           return json(response, 200, packet.evidence.flatMap((item) => item.filePaths
             .filter((path) => path.toLowerCase().endsWith(".png"))
@@ -716,9 +734,9 @@ export function createFilegrcServer(input = process.cwd(), options = {}) {
       if (request.method === "POST" && url.pathname === "/api/evidence-packet") {
         const payload = await readJson(request);
         const { auditId, programId, start, end, output: destination, pdf, fieldwork, screenshotPaths } = payload;
-        const { packet, output: writtenOutput, files } = await generateEvidencePacket(input, {
-          auditId, programId, start, end, output: destination, pdf, fieldwork, screenshotPaths
-        });
+        const { packet, output: writtenOutput, files } = await runPacket(() => serializeWorkspaceMutation(input, (root) =>
+          calculatePacket(root, { generate: true, auditId, programId, start, end, output: destination, pdf, fieldwork, screenshotPaths })));
+
         const output = relativeToWorkspace(input, writtenOutput);
         const outputSegments = output.split("/");
         const packetUrl = outputSegments.length === 3
@@ -1007,7 +1025,7 @@ export function createFilegrcServer(input = process.cwd(), options = {}) {
       json(response, status, { error: publicErrorMessage(error, status) });
     }
   });
-  server.once("close", () => calculator.close());
+  server.once("close", () => { calculator.close(); packetCalculator.close(); });
   return server;
 }
 

@@ -68,6 +68,12 @@ test("exports approval and activation facts for governed Audit Documents", async
   assert.match(csv, /person-example/);
   const html = await readFile(join(result.output, "index.html"), "utf8");
   assert.match(html, /Document lifecycle/);
+  const overview = await readFile(join(result.output, "AUDIT-OVERVIEW.md"), "utf8");
+  assert.match(overview, /Production application/);
+  assert.match(overview, /Dated records and linked evidence/);
+  const controls = await readFile(join(result.output, "CONTROL-NARRATIVE.md"), "utf8");
+  assert.match(controls, /Quarterly access review/);
+  assert.match(controls, /Operating activity|Control statement/);
   assert.match(html, /Download Document lifecycle index CSV/);
 });
 
@@ -1096,15 +1102,33 @@ test("builds an auditor packet from dated records, obligation coverage, policies
 
   const running = await serveWorkspace(root, { port: 0 });
   try {
-    const previewResponse = await fetch(`${running.url}/api/evidence-packet?start=2026-01-01&end=2026-03-31&auditId=audit-2026-type-2`);
+    const previewUrl = `${running.url}/api/evidence-packet?start=2026-01-01&end=2026-03-31&auditId=audit-2026-type-2`;
+    const crossOriginPreview = await fetch(previewUrl, { headers: { origin: "https://example.test" } });
+    assert.equal(crossOriginPreview.status, 403);
+    const previewResponse = await fetch(previewUrl);
     assert.equal(previewResponse.status, 200);
     assert.equal((await previewResponse.json()).summary.datedRecords, packet.summary.datedRecords);
-    const response = await fetch(`${running.url}/api/evidence-packet`, {
+    const bootstrap = await fetch(`${running.url}/api/state/bootstrap`).then((response) => response.json());
+    const exportPacket = () => fetch(`${running.url}/api/evidence-packet`, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ start: "2026-01-01", end: "2026-03-31", auditId: "audit-2026-type-2" })
     });
-    assert.equal(response.status, 201);
+    const exportsInProgress = [exportPacket(), exportPacket()];
+    await Promise.any(exportsInProgress.map(async (result) => {
+      const response = await result;
+      assert.equal(response.status, 429);
+    }));
+    const admittedExport = Promise.any(exportsInProgress.map(async (result) => {
+      const response = await result;
+      assert.equal(response.status, 201);
+      return response;
+    }));
+    const stateInProgress = fetch(`${running.url}/api/state/current?token=${encodeURIComponent(bootstrap.stateToken)}`);
+    const first = await Promise.race([admittedExport.then(() => "export"), stateInProgress.then(() => "state")]);
+    const [response, current] = await Promise.all([admittedExport, stateInProgress]);
+    assert.equal(first, "state");
+    assert.equal(current.status, 204);
     const apiResult = await response.json();
     assert.equal(apiResult.packet.summary.datedRecords, packet.summary.datedRecords);
     assert.match(apiResult.output, /^\.filegrc\/evidence-packets\//);
@@ -1112,6 +1136,9 @@ test("builds an auditor packet from dated records, obligation coverage, policies
     const indexSource = await indexResponse.text();
     assert.equal(indexResponse.status, 200, indexSource);
     assert.match(indexSource, /Quarterly risk meeting/);
+    assert.match(indexSource, /Company and program overview/);
+    assert.match(indexSource, /Read control implementation and operating proof/);
+    assert.match(indexSource, /Fixed export/);
     const generatedRoot = join(root, apiResult.output);
     await mkdir(join(generatedRoot, "attachments"), { recursive: true });
     await writeFile(join(generatedRoot, "attachments", "index.html"), "<script>throw new Error('unsafe')</script>", "utf8");
