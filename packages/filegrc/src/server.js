@@ -1,3 +1,4 @@
+import { createPreparedValidation, validationClockKey } from "./prepared-validation.js";
 import { scaffoldApprovalChangeAssessment, previewApprovalChangeAssessment, recordApprovalChangeAssessment } from "./approval-change-assessment.js";
 import { exportDocumentPdf } from "./document-pdf.js";
 import { scaffoldPeriodImpactReview, previewPeriodImpactReview, recordPeriodImpactReview } from "./period-impact.js";
@@ -109,6 +110,7 @@ export function createFilegrcServer(input = process.cwd(), options = {}) {
   const fileDigestCache = new Map();
   let bootstrapSnapshotPromise = null;
   let verifiedGitCache = null;
+  const prepareValidation = createPreparedValidation({ persist: true });
   let stateInvalidationGeneration = 0;
   let activeStateMutations = 0;
   let stateMutationWaiters = [];
@@ -190,14 +192,17 @@ export function createFilegrcServer(input = process.cwd(), options = {}) {
               bootstrapSnapshotPromise = null;
             });
           }
-          const [snapshot, repositorySignature] = await awaitWithinDeadline(bootstrapSnapshotPromise, deadlineAt);
+          const [snapshot, repositorySignature, validationGitSignature] = await awaitWithinDeadline(bootstrapSnapshotPromise, deadlineAt);
+          const clockKey = validationClockKey(snapshot.loaded);
           // Bootstrap checks files and Git independently of the calculation cache.
           // A new revision gets a new cache; time-sensitive sections are recalculated.
           if (!verifiedGitCache || verifiedGitCache.revoked
+            || verifiedGitCache.clockKey !== clockKey
             || verifiedGitCache.fingerprint !== snapshot.fingerprint
             || verifiedGitCache.repositorySignature !== repositorySignature) {
             verifiedGitCache = {
               fingerprint: snapshot.fingerprint,
+              clockKey,
               repositorySignature,
               loaded: snapshot.loaded,
               id: randomUUID(),
@@ -207,6 +212,7 @@ export function createFilegrcServer(input = process.cwd(), options = {}) {
             };
           }
           const loaded = verifiedGitCache.loaded;
+          const cache = verifiedGitCache;
           const token = randomUUID();
           const session = {
             loaded,
@@ -222,10 +228,34 @@ export function createFilegrcServer(input = process.cwd(), options = {}) {
             calculationCache: verifiedGitCache,
             gitCommandCache: verifiedGitCache.commands
           };
+          if (!cache.validationPromise) {
+            cache.validationInput = {
+              loaded, revision: [snapshot.fingerprint, validationGitSignature], clockKey,
+              calculate: () => calculator.calculate(cache.id, loaded, "validation", {},
+                performance.now() + STATE_CALCULATION_DEADLINE_MS)
+            };
+            cache.validationPromise = prepareValidation.prepare(cache.validationInput).then((value) => {
+              cache.validation = value;
+              return value;
+            }).catch((error) => {
+              cache.validationPromise = null;
+              throw error;
+            });
+            cache.validationPromise.catch(() => {});
+          }
           const state = await createAppBootstrap(loaded, {
             generatedAt: session.generatedAt,
             programId: url.searchParams.get("programId") || undefined
           });
+          const git = await getRepositorySnapshot(loaded.root);
+          const repository = await getBrowserRepositoryState(loaded, {
+            repositorySnapshot: git, allowNonAuthoritativeWrites: options.allowNonAuthoritativeWrites
+          });
+          const { root: _root, ...publicGit } = git;
+          state.git = publicGit;
+          state.repository = repository;
+          state.readOnly = repository.mode === "trunk" && !repository.writesAllowed;
+          if (cache.validation) state.validation = cache.validation;
           if (activeStateMutations > 0 || generation !== stateInvalidationGeneration) continue;
           pruneStateSessions(stateSessions);
           stateSessions.set(token, session);
@@ -239,6 +269,14 @@ export function createFilegrcServer(input = process.cwd(), options = {}) {
           return json(response, 200, state);
         }
         throw stateSessionExpiredError();
+      }
+      if (request.method === "GET" && url.pathname === "/api/state/current") {
+        if (!sameOriginBrowserRead(request)) return json(response, 403, { error: "Cross-origin state requests are not allowed." });
+        const session = stateSessions.get(url.searchParams.get("token"));
+        if (!session || session.calculationCache.clockKey !== validationClockKey(session.loaded)) throw stateSessionExpiredError();
+        await verifyStateSessionSnapshot(session, performance.now(), performance.now() + RESOURCE_DETAIL_GIT_DEADLINE_MS);
+        response.writeHead(204, { "Cache-Control": "no-store" });
+        return response.end();
       }
       if (request.method === "GET" && url.pathname.startsWith("/api/state/")) {
         const section = url.pathname.slice("/api/state/".length);
@@ -263,6 +301,13 @@ export function createFilegrcServer(input = process.cwd(), options = {}) {
         } : calculate;
         const state = await respondToStateRead(session, `section:${section}:${requestOptions.programId || ""}`, request, options, measuredCalculate);
         if (state === STATE_PENDING) return pendingStateResponse(response, token);
+        const cache = session.calculationCache;
+        if (section === "repository" && cache === verifiedGitCache && !cache.validationSaved
+          && cache.validation && cache.clockKey === validationClockKey(session.loaded)) {
+          cache.validationSaved = prepareValidation.save(cache.validationInput, cache.validation);
+          await cache.validationSaved;
+        }
+
         assertCurrentStateSession(session);
         return json(response, 200, { stateToken: token, section, state });
       }
@@ -970,13 +1015,14 @@ async function stableStateSnapshot(input, options) {
       fileDigestCache: options.fileDigestCache,
       deadlineAt: options.deadlineAt
     });
-    const secondRepositorySignature = await getRepositoryStateSignature(input, {
-      timeoutMs: Math.max(1, Math.ceil(options.deadlineAt - performance.now()))
+    const { signature: secondRepositorySignature, validationSignature } = await getRepositoryStateSignature(input, {
+      timeoutMs: Math.max(1, Math.ceil(options.deadlineAt - performance.now())),
+      includeValidationSignature: true
     });
     if (
       first.fingerprint === second.fingerprint
       && firstRepositorySignature === secondRepositorySignature
-    ) return [second, secondRepositorySignature];
+    ) return [second, secondRepositorySignature, validationSignature];
   }
   throw stateSessionExpiredError();
 }
@@ -1146,7 +1192,7 @@ async function loadStateSessionSection(session, section, serverOptions, programI
       const audits = section === "workflow" ? results[3] : null;
       const [validation, repositorySnapshot] = section === "repository"
         ? await Promise.all([
-            measureTiming("state-validation", () => session.calculationCache.calculator.calculate(session.calculationCache.id, session.loaded, "validation", {}, deadlineAt)),
+            measureTiming("state-validation", () => session.calculationCache.validationPromise ?? session.calculationCache.calculator.calculate(session.calculationCache.id, session.loaded, "validation", {}, deadlineAt)),
             withCalculationCache(session.calculationCache.calculations, () => withGitCommandCache(session.gitCommandCache, () => getRepositorySnapshot(session.loaded.root)))
           ])
         : [repository?.validation, null];
