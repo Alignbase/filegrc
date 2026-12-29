@@ -32,30 +32,21 @@ export function validationClockKey(loaded, now = new Date()) {
 
 export function createPreparedValidation({ persist = false, directory = join(process.env.XDG_CACHE_HOME || join(homedir(), ".cache"), "filegrc", "validation") } = {}) {
   const results = new Map();
-  return function prepare({ loaded, revision, clockKey = validationClockKey(loaded), calculate, isCurrent = () => true }) {
-    const key = digest([installedVersion, revision, clockKey, loaded.notifications, loaded.diagnostics]);
+  const keyFor = ({ loaded, revision, clockKey = validationClockKey(loaded) }) =>
+    digest([installedVersion, revision, clockKey, loaded.notifications, loaded.diagnostics]);
+  const pathFor = (loaded) => join(directory, digest(loaded.root) + ".json");
+  function prepare(input) {
+    const key = keyFor(input);
     const previous = results.get(key);
     if (previous) return previous;
-    const path = join(directory, digest(loaded.root) + ".json");
     const result = (async () => {
       if (persist) {
         try {
-          const saved = JSON.parse(await readFile(path, "utf8"));
+          const saved = JSON.parse(await readFile(pathFor(input.loaded), "utf8"));
           if (saved?.key === key && typeof saved.value?.ok === "boolean" && Array.isArray(saved.value.diagnostics) && saved.value.counts) return saved.value;
         } catch { /* A missing or damaged cache is disposable. */ }
       }
-      const value = await calculate();
-      if (persist && await isCurrent()) {
-        const temporary = path + "." + randomUUID();
-        try {
-          await mkdir(directory, { recursive: true, mode: 0o700 });
-          await writeFile(temporary, JSON.stringify({ key, value }), { flag: "wx", mode: 0o600 });
-          await rename(temporary, path);
-        } catch {
-          await rm(temporary, { force: true }).catch(() => {});
-        }
-      }
-      return value;
+      return input.calculate();
     })().catch((error) => {
       if (results.get(key) === result) results.delete(key);
       throw error;
@@ -63,5 +54,19 @@ export function createPreparedValidation({ persist = false, directory = join(pro
     results.set(key, result);
     if (results.size > 8) results.delete(results.keys().next().value);
     return result;
-  };
+  }
+  // Call after verifying that the calculated snapshot still matches live inputs.
+  async function save(input, value) {
+    if (!persist) return;
+    const path = pathFor(input.loaded);
+    const temporary = path + "." + randomUUID();
+    try {
+      await mkdir(directory, { recursive: true, mode: 0o700 });
+      await writeFile(temporary, JSON.stringify({ key: keyFor(input), value }), { flag: "wx", mode: 0o600 });
+      await rename(temporary, path);
+    } catch {
+      await rm(temporary, { force: true }).catch(() => {});
+    }
+  }
+  return { prepare, save };
 }

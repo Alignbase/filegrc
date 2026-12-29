@@ -229,22 +229,12 @@ export function createFilegrcServer(input = process.cwd(), options = {}) {
             gitCommandCache: verifiedGitCache.commands
           };
           if (!cache.validationPromise) {
-            cache.validationPromise = prepareValidation({
-              loaded, revision: [snapshot.fingerprint, validationGitSignature],
-              clockKey,
+            cache.validationInput = {
+              loaded, revision: [snapshot.fingerprint, validationGitSignature], clockKey,
               calculate: () => calculator.calculate(cache.id, loaded, "validation", {},
-                performance.now() + STATE_CALCULATION_DEADLINE_MS),
-              isCurrent: async () => {
-                if (cache !== verifiedGitCache || cache.revoked || generation !== stateInvalidationGeneration) return false;
-                try {
-                  await verifyStateSessionSnapshot(session, performance.now(), performance.now() + RESOURCE_DETAIL_GIT_DEADLINE_MS);
-                  return cache === verifiedGitCache && !cache.revoked && clockKey === validationClockKey(loaded);
-                } catch (error) {
-                  if (error?.code === "FILEGRC_GIT_DEADLINE") throw error;
-                  return false;
-                }
-              }
-            }).then((value) => {
+                performance.now() + STATE_CALCULATION_DEADLINE_MS)
+            };
+            cache.validationPromise = prepareValidation.prepare(cache.validationInput).then((value) => {
               cache.validation = value;
               return value;
             }).catch((error) => {
@@ -311,6 +301,13 @@ export function createFilegrcServer(input = process.cwd(), options = {}) {
         } : calculate;
         const state = await respondToStateRead(session, `section:${section}:${requestOptions.programId || ""}`, request, options, measuredCalculate);
         if (state === STATE_PENDING) return pendingStateResponse(response, token);
+        const cache = session.calculationCache;
+        if (section === "repository" && cache === verifiedGitCache && !cache.validationSaved
+          && cache.validation && cache.clockKey === validationClockKey(session.loaded)) {
+          cache.validationSaved = prepareValidation.save(cache.validationInput, cache.validation);
+          await cache.validationSaved;
+        }
+
         assertCurrentStateSession(session);
         return json(response, 200, { stateToken: token, section, state });
       }

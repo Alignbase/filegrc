@@ -13,13 +13,18 @@ test("prepared validation coalesces work and persists only the current result", 
   const calculate = async () => ({ ok: true, diagnostics: [], counts: {}, run: ++runs });
   const options = { loaded, revision: "first", clockKey: "day", calculate };
   const start = () => createPreparedValidation({ persist: true, directory });
-  const prepare = start();
-  assert.deepEqual((await Promise.all([prepare(options), prepare(options)])).map(row => row.run), [1, 1]);
-  assert.equal((await start()(options)).run, 1);
-  assert.equal((await prepare({ ...options, revision: "edit", isCurrent: () => false })).run, 2);
-  assert.equal((await start()(options)).run, 1);
-  assert.equal((await start()({ ...options, revision: "edit" })).run, 3);
-  assert.equal((await start()({ ...options, revision: "edit" })).run, 3);
+  const cache = start();
+  const first = await Promise.all([cache.prepare(options), cache.prepare(options)]);
+  assert.deepEqual(first.map(row => row.run), [1, 1]);
+  await cache.save(options, first[0]);
+  assert.equal((await start().prepare(options)).run, 1);
+  const edited = { ...options, revision: "edit" };
+  assert.equal((await cache.prepare(edited)).run, 2);
+  assert.equal((await start().prepare(options)).run, 1);
+  const finished = await start().prepare(edited);
+  assert.equal(finished.run, 3);
+  await cache.save(edited, finished);
+  assert.equal((await start().prepare(edited)).run, 3);
 });
 
 test("clock-dependent validation expires at exact transitions and local midnight", () => {
