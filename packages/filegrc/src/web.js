@@ -223,6 +223,7 @@ async function start() {
   loadStateForRoute();
   scheduleRepositorySyncPoll();
   maybeRequestOnboarding();
+  if (state.stateToken) setInterval(checkWorkspaceState, 10_000);
 }
 
 function handleRouteChange() {
@@ -4324,7 +4325,7 @@ async function loadResourceHistory(type, id) {
 }
 
 let checkingWorkspaceState = false;
-setInterval(async () => {
+async function checkWorkspaceState() {
   if (checkingWorkspaceState || document.hidden || !state?.stateToken || document.querySelector("dialog[open], form:focus-within")) return;
   const token = state.stateToken;
   checkingWorkspaceState = true;
@@ -4340,7 +4341,7 @@ setInterval(async () => {
   } finally {
     checkingWorkspaceState = false;
   }
-}, 10_000);
+}
 
 function refreshExpiredAppState(expectedToken) {
   if (expiredStateRefresh) {
