@@ -8,6 +8,7 @@ import { writeJson, commitWorkspaceFiles } from "./helpers.js";
 import { loadWorkspace } from "../src/workspace.js";
 import { applyCollectionReview, scaffoldCollectionReview, assessCollectionReview, retentionScheduleIsAuthoritative } from "../src/collection-review.js";
 import { planObligations } from "../src/obligations.js";
+import { operatingRetentionScheduleWorkspace } from "../src/retention-schedule-approval.js";
 import { historicalOccurrenceScheduleBindingMatches, validateWorkspace } from "../src/validate.js";
 import { addCalendarDays } from "../src/recurrence.js";
 
@@ -32,7 +33,10 @@ test("native retention reapproval preserves committed partial calendar work with
   const schedule = loaded.resources.find(({ id }) => id === f.scheduleId);
   assert.equal(schedule.status, "approved");
   assert.equal(schedule.activatedOn, undefined, "Approval must not activate the proposed edition");
-  assert.equal(retentionScheduleIsAuthoritative(loaded, loaded.resources.find(({ type }) => type === "program")), false, "Historical window proof cannot grant current operating authority");
+  assert.equal(retentionScheduleIsAuthoritative(loaded, loaded.resources.find(({ type }) => type === "program")), true,
+    "The prior independently approved schedule remains authoritative until cutover");
+  const operatingRow = operatingRetentionScheduleWorkspace(loaded).resources.find(({ type }) => type === "retention-schedule-item");
+  assert.notEqual(operatingRow.retentionPeriod.amount, 4, "Historical completion cannot make the proposed period operative");
   const validation = await validateWorkspace(f.root);
   assert.equal(validation.ok, true, JSON.stringify(validation.diagnostics));
   const items = planObligations(loaded.resources, { loaded, model: loaded.model, asOf: f.today, through: f.today, includeComplete: true })
