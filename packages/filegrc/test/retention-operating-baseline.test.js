@@ -9,7 +9,7 @@ import { loadWorkspace } from "../src/workspace.js";
 import { reviewHistoryContext } from "../src/historical-workspace.js";
 import { currentCalendarDate } from "../src/time.js";
 import { calculateRevision } from "../src/revisions.js";
-import { assessCollectionReview, retentionScheduleIsAuthoritative } from "../src/collection-review.js";
+import { applyCollectionReview, scaffoldCollectionReview, assessCollectionReview, retentionScheduleIsAuthoritative } from "../src/collection-review.js";
 import { assessRetentionReadiness, resourceReviewRevisionsSync, retentionReviewResourceIds } from "../src/retention.js";
 import { collectionRevision } from "../src/collection-revision.js";
 import { scaffoldRetentionApplication, saveRetentionApplication, retentionApplicationIssues } from "../src/retention-applications.js";
@@ -58,6 +58,33 @@ test("pending schedule and row successors preserve the exact operating schedule 
   await writeFile(schedule.path.replace(/\.json$/, ".md"), "# Unapproved retention change\n\nDelete all retained proof after one day without checking holds.\n");
   current = await loadWorkspace(root);
   assert.equal(retentionScheduleIsAuthoritative(current, current.resources.find(({ type }) => type === "program")), false, "stale active schedule content cannot support the proposal");
+});
+
+test("committed row and Markdown proposals preserve the previous operating schedule after same-ID reapproval", async (context) => {
+  const { root, loaded, today } = await fixture(context);
+  const schedule = loaded.entries.find(({ record }) => record.type === "document" && record.documentKind === "schedule");
+  const row = loaded.entries.find(({ record }) => record.type === "retention-schedule-item");
+  const program = loaded.resources.find(({ type }) => type === "program");
+  const proposed = { ...row.record, retentionPeriod: { basis: "fixed", amount: 9, unit: "year" } };
+  await writeJson(row.path, proposed);
+  const markdownPath = schedule.path.replace(/\.json$/, ".md");
+  const originalMarkdown = await readFile(markdownPath, "utf8");
+  await writeFile(markdownPath, `${originalMarkdown}\nThe new retention period will apply once activated.\n`);
+  const proposalWorkspace = await loadWorkspace(root);
+  proposed.reviewedSourceRevisions = Object.fromEntries(resourceReviewRevisionsSync(
+    proposalWorkspace, retentionReviewResourceIds(proposed, proposalWorkspace), "legacy", false, null, proposed, true
+  ));
+  await writeJson(row.path, proposed);
+  await commitWorkspaceFiles(root, "Propose a new period against the same schedule document");
+  const draft = await scaffoldCollectionReview(root, { resourceType: "retention-schedule-item" });
+  await applyCollectionReview(root, { ...draft, reviewedByIds: ["person-independent-approver-example"], reviewedOn: today,
+    rationale: "Independently reviewed the proposed retention period.", confirmed: true });
+  await commitWorkspaceFiles(root, "Approve the proposed retention period");
+  const current = await loadWorkspace(root);
+  assert.equal(assessCollectionReview(current, "retention-schedule-item").complete, true);
+  assert.equal(retentionScheduleIsAuthoritative(current, program), true);
+  const operating = operatingRetentionScheduleWorkspace(current).resources.find(({ id }) => id === row.record.id);
+  assert.deepEqual(operating.retentionPeriod, row.record.retentionPeriod);
 });
 
 test("retention source review uses the proven same-ID operating revision until actual cutover", async (context) => {

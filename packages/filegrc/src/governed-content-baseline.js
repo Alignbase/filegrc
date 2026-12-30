@@ -173,10 +173,18 @@ function awaitsCutover(record, asOf, model) {
 function historicalEdition(record, byId, asOf, model, options) {
   const loaded = lookupSources.get(byId);
   if (!loaded || !modelSupports(model, "operating-preparation")) return undefined;
+  let proposedSchedule = null;
   for (const { commit, snapshot: readSnapshot } of historySnapshots(loaded, new Set([record.id]))) {
+    if (proposedSchedule && !isDataHistoryAncestor(loaded, commit, proposedSchedule.commit)) continue;
     const snapshot = readSnapshot();
     const candidate = snapshot?.resources.find((item) => item.id === record.id);
-    if (!candidate || candidate.type !== record.type) continue;
+    if (!candidate || candidate.type !== record.type) {
+      if (proposedSchedule) return null;
+      continue;
+    }
+    const entry = snapshot.entries?.find((item) => item.record.id === candidate.id) || null;
+    const source = entry?.source || JSON.stringify(candidate);
+    if (proposedSchedule && proposedSchedule.source !== source) return null;
     if (awaitsCutover(candidate, asOf, snapshot.model)) continue;
     if (!["active", "retired", "superseded"].includes(candidate.status)) continue;
     const end = operatingEnd(candidate);
@@ -184,18 +192,25 @@ function historicalEdition(record, byId, asOf, model, options) {
     if (["retired", "superseded"].includes(candidate.status) && (!end || end <= asOf)) return null;
     const sourceById = snapshot.byId || new Map(snapshot.resources.map((item) => [item.id, item]));
     const start = operatingStart(candidate, snapshot.model);
-    const entry = snapshot.entries?.find((item) => item.record.id === candidate.id) || null;
     // Historical workspaces intern identical JSON across commits. Provenance
     // belongs to this selected edition, never to the shared snapshot record.
     const edition = { ...candidate };
     recordSources.set(edition, { loaded: snapshot, record: edition, entry, commit });
-    if (!start || start > asOf || !authorized(edition, sourceById, snapshot.model)
-      || !governedApprovalContentMatches(snapshot, edition)
-      || !retentionScheduleOperatingProofMatches(snapshot, edition, asOf)) return null;
+    if (!start || start > asOf || !authorized(edition, sourceById, snapshot.model)) return null;
+    if (!governedApprovalContentMatches(snapshot, edition)
+      || !retentionScheduleOperatingProofMatches(snapshot, edition, asOf)) {
+      // Schedule proposals can be committed while the previous edition is
+      // active. Find its approved content without crossing another cutover.
+      if (edition.status !== "active" || edition.documentKind !== "schedule" || edition.workflowScope !== "program") return null;
+      if (!proposedSchedule && (record.status !== "approved" || !governedApprovalContentMatches(loaded, record)
+        || !retentionScheduleOperatingProofMatches(loaded, record, asOf))) return null;
+      proposedSchedule ??= { source, commit };
+      continue;
+    }
     if (options.contentMatches && !options.contentMatches(edition)) return null;
     return edition;
   }
-  return undefined;
+  return proposedSchedule ? null : undefined;
 }
 
 // A proposal changes review work. Only an actual activation/effective cutover
