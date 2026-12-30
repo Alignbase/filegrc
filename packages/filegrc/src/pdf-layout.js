@@ -9,7 +9,7 @@ const WIDTH = RIGHT - LEFT;
 const TOP = PDF_PAGE_HEIGHT - 54;
 const BOTTOM = 58;
 
-function inlineRuns(source, face) {
+function inlineRuns(source, face, packetLinks) {
   const runs = [];
   const tokens = /(`[^`]+`|\*\*\*[^*]+\*\*\*|\*\*[^*]+\*\*|\*[^*]+\*|\[[^\]]+\]\([^)\s]+\))/g;
   let start = 0;
@@ -20,8 +20,13 @@ function inlineRuns(source, face) {
       const end = token.indexOf("](");
       const label = token.slice(1, end);
       const target = token.slice(end + 2, -1);
-      runs.push(...inlineRuns(label, face));
-      if (target !== label) runs.push({ text: ` (${target})`, face });
+      if (packetLinks?.has(target) && /^[a-z0-9][a-z0-9._%/-]*$/i.test(target)
+        && !target.split("/").some((segment) => !segment || /^(?:\.|%2e){1,2}$/i.test(segment))) {
+        runs.push({ text: label, face, target });
+      } else {
+        runs.push(...inlineRuns(label, face));
+        if (target !== label) runs.push({ text: ` (${target})`, face });
+      }
     } else {
       const delimiter = /^\*+/.exec(token)?.[0].length ?? 1;
       const emphasis = token[0] === "*" ? face | [0, 2, 1, 3][delimiter] : face;
@@ -51,7 +56,7 @@ export function layoutPdf(document, fonts) {
   }
 
   function startPage() {
-    page = { operations: [], fields: [], faces: new Set() };
+    page = { operations: [], fields: [], links: [], faces: new Set() };
     pages.push(page);
     y = TOP;
   }
@@ -62,7 +67,7 @@ export function layoutPdf(document, fonts) {
 
   function wrap(source, size, limit, face = 0, literal = false) {
     source = source.normalize("NFC");
-    const runs = literal ? [{ text: source.replaceAll("\t", "    "), face }] : inlineRuns(source, face);
+    const runs = literal ? [{ text: source.replaceAll("\t", "    "), face }] : inlineRuns(source, face, document.packetLinks);
     const lines = [[]];
     let width = 0;
     let pending = [];
@@ -70,8 +75,8 @@ export function layoutPdf(document, fonts) {
     const space = (character) => /\s/u.test(character);
     const push = (part) => {
       const parts = lines.at(-1);
-      if (parts.at(-1)?.face === part.face) parts.at(-1).text += part.text;
-      else parts.push({ text: part.text, face: part.face });
+      if (parts.at(-1)?.face === part.face && parts.at(-1)?.target === part.target) parts.at(-1).text += part.text;
+      else parts.push({ text: part.text, face: part.face, target: part.target });
       width += part.width;
     };
     const nextLine = () => { lines.push([]); width = 0; };
@@ -91,7 +96,7 @@ export function layoutPdf(document, fonts) {
         const whitespace = space(character);
         if (whitespace) flushWord();
         const text = whitespace && !literal ? " " : character;
-        const part = { text, face: run.face, width: widthOf(text, size, run.face) };
+        const part = { text, face: run.face, target: run.target, width: widthOf(text, size, run.face) };
         if (whitespace) {
           if (literal || (width && !pending.length)) pending.push(part);
         } else word.push(part);
@@ -102,9 +107,15 @@ export function layoutPdf(document, fonts) {
   }
 
   function paintLine(runs, x, baseline, size) {
-    for (const { text, face } of runs) {
+    for (const { text, face, target } of runs) {
+      const right = x + widthOf(text, size, face);
+      if (target) {
+        page.links.push({ target, rect: [x, baseline - 2, right, baseline + size].map(point).join(" ") });
+        page.operations.push("q 0.12 0.28 0.56 rg");
+      }
       textAt(text, x, baseline, size, face);
-      x += widthOf(text, size, face);
+      if (target) page.operations.push("Q");
+      x = right;
     }
   }
 

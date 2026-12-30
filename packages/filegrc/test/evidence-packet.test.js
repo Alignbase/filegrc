@@ -39,19 +39,44 @@ test("exports approval and activation facts for governed Audit Documents", async
   const loaded = await loadWorkspace(root);
   const audit = loaded.resources.find(({ type }) => type === "audit");
   const source = loaded.resources.find(({ type }) => type === "document");
+  const proofControl = loaded.resources.find(({ id }) => id === audit.controlIds[0]);
+  const unrelatedControl = { ...proofControl, id: "control-provenance-only", title: "Unrelated control" };
+  const evidence = loaded.resources.find(({ type }) => type === "evidence");
+  const outsideControl = { ...proofControl, id: "control-outside-audit", title: "Outside the audit" };
+  const outsideEvidence = {
+    ...evidence,
+    id: "evidence-outside-audit",
+    controlIds: [outsideControl.id],
+    sourceResourceIds: [source.id]
+  };
+  delete outsideEvidence.auditIds;
   const document = {
     ...source,
     title: "Accepted engagement terms",
     documentKind: "soc2-engagement-terms",
-    workflowScope: "engagement"
+    workflowScope: "engagement",
+    controlIds: [unrelatedControl.id]
   };
   delete document.programRole;
+  await writeFile(join(root, "data/controls/control-provenance-only.md"), "# Unrelated control\n\nThis procedure is separate from the evidence under review.\n");
+  await writeFile(join(root, "data/controls/control-outside-audit.md"), "# Outside the audit\n\nThis control is outside the selected scope.\n");
   await applyResourceBatch(root, {
-    update: [document, { ...audit, engagementTermsDocumentId: document.id }],
+    create: [unrelatedControl, outsideControl, outsideEvidence],
+    update: [
+      document,
+      { ...audit, controlIds: [...audit.controlIds, unrelatedControl.id], engagementTermsDocumentId: document.id },
+      { ...evidence, controlIds: [proofControl.id], sourceResourceIds: [document.id] }
+    ],
     validateWholeWorkspace: true
   });
   const packet = await prepareEvidencePacket(root, { auditId: audit.id });
   assert.equal(packet.summary.documents, 1);
+  const artifact = packet.evidence.find(({ id }) => id === evidence.id);
+  assert.deepEqual(artifact.sourceResourceIds, [document.id]);
+  assert.deepEqual(artifact.controlIds, [proofControl.id]);
+  assert.ok(!packet.evidence.some(({ id }) => id === outsideEvidence.id));
+  assert.ok(packet.controlCoverage.find(({ id }) => id === proofControl.id).evidenceIds.includes(evidence.id));
+  assert.ok(!packet.controlCoverage.find(({ id }) => id === unrelatedControl.id).evidenceIds.includes(evidence.id));
   assert.deepEqual(packet.documentLifecycles[0].roles, ["Engagement Terms"]);
   assert.equal(packet.documentLifecycles[0].approvedOn, document.approvedOn);
   assert.equal(packet.documentLifecycles[0].activatedOn, document.activatedOn);
@@ -143,6 +168,12 @@ test("imports a batch, embeds an exact screenshot and exports a frozen-row CLI s
   });
   const pdf = (await readFile(join(packet.output, "packet.pdf"))).toString("latin1");
   assert.equal([...pdf.matchAll(/\/Subtype \/Image/g)].length, 1);
+  assert.match(pdf, /\/Subtype \/Link.*\/URI \(population-index\.csv\)/);
+  assert.match(pdf, /\/URI \(attachments\/evidence\/evidence-test-population\/export\.csv\)/);
+  assert.match(pdf, /\/URI \(attachments\/evidence\/evidence-fieldwork-proof\/selected\.png\)/);
+  assert.match(await readFile(join(packet.output, "FIELDWORK-BRIEF.md"), "utf8"), /Frozen workforce log/);
+  assert.ok(packet.packet.controlCoverage.filter(({ id }) => request.controlIds.includes(id))
+    .every(({ evidenceIds }) => evidenceIds.includes(record.id) && evidenceIds.includes(populationEvidence.id)));
   const representationGap = ({ code }) => /management-representation|managementRepresentationDocumentId/.test(code);
   assert.equal(packet.packet.gaps.some(representationGap), false);
   const closing = await prepareEvidencePacket(root, { auditId: audit.id });
