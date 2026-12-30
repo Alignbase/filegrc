@@ -28,7 +28,7 @@ function evidenceExcerpt(source) {
   const blocks = parseMarkdownBlocks(source.replace(/<!--[^]*?(?:-->|$)/g, ""));
   let section = "";
   const output = [];
-  let paragraphs = 0;
+  const excerptedSections = new Set();
   let tableIncluded = false;
   for (const block of blocks) {
     if (block.kind === "heading") section = block.text;
@@ -39,11 +39,12 @@ function evidenceExcerpt(source) {
       output.push(cells([header, header.map(() => "---"), ...block.rows.slice(1, 4).map((row) => header.map((_, index) => text(row[index], 240)))]));
       tableIncluded = true;
     }
-    if (block.kind === "paragraph" && paragraphs < 2) {
+    if (block.kind === "paragraph" && excerptedSections.size < 2 && !excerptedSections.has(section)
+      && !(tableIncluded && cutoverHeading.test(section))) {
       const excerpt = text(block.text);
       if (excerpt) {
         output.push(`**${text(section, 90)}** · ${excerpt}`);
-        paragraphs++;
+        excerptedSections.add(section);
       }
     }
   }

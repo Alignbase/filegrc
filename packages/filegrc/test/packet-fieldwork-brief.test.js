@@ -38,13 +38,21 @@ Never render this hidden comment.
 | --- | --- |
 | ${wideRow} |
 
+The table explains the cutover.
+
 ## Results
-A verified value was observed.`;
+A verified value was observed.
+
+A long repeat of the same result.
+
+## Alert test
+The alert reached the configured route.`;
   const files = new Set([evidencePath, `attachments/${populationFile}`, "index.html"]);
   const brief = await buildPacketFieldworkBrief(packet, new Map(), files, [], async () => content);
   assert.match(brief.source, /\| before \| 30 days \|/);
   assert.match(brief.source, /A verified value was observed/);
-  assert.doesNotMatch(brief.source, /Never render|Discard extra|\{\{pdf-field/);
+  assert.match(brief.source, /The alert reached the configured route/);
+  assert.doesNotMatch(brief.source, /Never render|Discard extra|The table explains|A long repeat|\{\{pdf-field/);
   assert.match(brief.source, /\| 0 \| reconciled \/ complete \| \[Export\]/);
   const pdf = renderDocument({ title: "Audit fieldwork brief", ...brief }).toString("latin1");
   assert.match(pdf, /\/URI \(attachments\/evidence\/evidence-population\/frozen%20%28approved%29\.csv\)/);
