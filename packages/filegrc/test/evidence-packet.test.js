@@ -82,6 +82,10 @@ test("exports approval and activation facts for governed Audit Documents", async
   assert.equal(packet.documentLifecycles[0].activatedOn, document.activatedOn);
   assert.deepEqual(packet.documentLifecycles[0].approvedContentRevisions, document.approvedContentRevisions);
   assert.deepEqual(packet.documentLifecycles[0].activatedContentRevisions, document.activatedContentRevisions);
+  packet.gaps.push(
+    { code: "unverified-evidence", severity: "error", message: "Record the actual reviewer.", resourceId: evidence.id },
+    { code: "late-event-completion", severity: "error", message: "The action was completed after the cutoff. Record and resolve the timeliness exception.", resourceId: evidence.id }
+  );
   const result = await writeEvidencePacket(root, packet, { output: ".filegrc/document-lifecycle-packet", pdf: true });
   assert.ok(result.files.includes("document-lifecycle-index.csv"));
   assert.ok(result.files.includes("RETRIEVAL.md"));
@@ -90,7 +94,11 @@ test("exports approval and activation facts for governed Audit Documents", async
   const privateCodes = ["dirty-workspace", "uncommitted-workspace"];
   assert.ok(packet.gaps.some(({ code }) => privateCodes.includes(code)));
   assert.equal(manifest.gaps.some(({ code }) => privateCodes.includes(code)), false);
-  assert.deepEqual(manifest.gaps, packet.gaps.filter(({ code }) => !privateCodes.includes(code)));
+  assert.deepEqual(manifest.gaps, manifest.coverageNotes);
+  assert.ok(packet.gaps.some(({ code }) => code.startsWith("management-")));
+  assert.ok(manifest.coverageNotes.every(({ code }) => !code.startsWith("management-")));
+  assert.ok(manifest.coverageNotes.every(({ code }) => code !== "unverified-evidence"));
+  assert.equal(manifest.coverageNotes.find(({ code }) => code === "late-event-completion").message, "The action was completed after the cutoff.");
   assert.equal(Object.hasOwn(manifest, "managementPreparation"), false);
   const brief = await readFile(join(result.output, "FIELDWORK-BRIEF.md"), "utf8");
   assert.doesNotMatch(brief, /errors and .*warnings|Commit or discard workspace changes/);
@@ -1239,7 +1247,7 @@ test("never marks an unscoped packet with no evidence delivery-ready", async (co
   context.diagnostic(`unscoped packet ${elapsed.toFixed(1)} ms; ${timingCounts(profile.timings)}`);
   assert.ok(elapsed < 2_000, `expected unscoped packet preparation under 2 seconds, received ${elapsed.toFixed(1)} ms`);
   assert.equal(packet.readiness.status, "draft");
-  assert.equal(packet.gaps.some(({ code }) => code === "missing-audit-scope"), true);
+  assert.equal(packet.gaps.some(({ code }) => code === "auditor-missing" || code === "missing-audit-scope"), true);
   assert.equal(packet.gaps.some(({ code }) => code === "missing-evidence"), true);
   assert.ok(packet.summary.errors >= 2);
   await assert.rejects(

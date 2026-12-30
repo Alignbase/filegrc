@@ -945,8 +945,10 @@ Control coverage comes from its explicit Control links and from scoped operating
 records, tests, audit requests, or populations that link the Evidence as proof.
 Use the packet preview for internal management readiness and workspace checks.
 The exported bundle keeps its original delivery status and includes substantive
-evidence and coverage notes. Repository housekeeping and the management
-preparation checklist stay in the local preview. Review the generated packet
+factual notes in the manifest’s `coverageNotes` field and in the packet index.
+The manifest’s `gaps` key mirrors those notes for existing readers. Repository
+housekeeping, management preparation, and evidence review tasks stay in preview.
+Evidence review status remains on the individual artifact records. Review the generated packet
 before delivering it through the approved channel.
 
 Preserve the delivered packet and the SHA-256 digests of `manifest.json` and

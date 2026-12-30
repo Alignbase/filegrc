@@ -116,20 +116,6 @@ export async function buildPacketNarrative(packet, byId, readIncludedContent) {
     }).join("\n")
   });
 
-  const byCode = new Map();
-  for (const gap of packet.gaps) {
-    const entry = byCode.get(gap.code) || { count: 0, severity: gap.severity, message: gap.message };
-    entry.count++;
-    byCode.set(gap.code, entry);
-  }
-  if (byCode.size) {
-    const items = [...byCode.values()].sort((a, b) => b.count - a.count);
-    blocks.push({ heading: "Evidence and coverage notes", body: [
-      "See the packet index for the affected records and their coverage details.",
-      items.slice(0, 8).map((item) => `- ${markdownText(item.message)}`).join("\n")
-    ].join("\n\n") });
-  }
-
   const evidenceById = new Map(packet.evidence.map((item) => [item.id, item]));
   const operatingIds = new Set(packet.filegrcRecords.map(({ id }) => id));
   const selectedIds = new Set(packet.records.map(({ id }) => id));
