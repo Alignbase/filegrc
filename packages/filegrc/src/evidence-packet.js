@@ -807,18 +807,35 @@ function closeEvidenceSelection({ selectedIds, evidenceIds, records, scope, byId
   }
 }
 
-// Repository housekeeping belongs in the local preview. Keep other diagnostics
-// by default so new checks cannot silently remove substantive scope or evidence facts.
-const internalPacketDiagnostics = new Set(["uncommitted-workspace", "dirty-workspace"]);
+// Keep workflow instructions in preview. Unknown checks remain visible until
+// explicitly classified, so a new coverage condition cannot disappear silently.
+const internalPacketDiagnostics = new Set([
+  "uncommitted-workspace", "dirty-workspace",
+  "unverified-evidence", "evidence-collector-missing", "evidence-verification-missing",
+  "evidence-missing-control-link", "evidence-source-role-missing",
+  "observation-period-open"
+]);
+
+function packetCoverageNotes(diagnostics) {
+  return diagnostics
+    .filter(({ code }) => !code.startsWith("management-") && !internalPacketDiagnostics.has(code))
+    .map((note) => ({
+      ...note,
+      message: note.message.replace(/\. (Record and resolve the timeliness exception|Confirm that this was the authoritative source when the evidence was generated)\.$/, ".")
+    }));
+}
 
 function deliveryPacket(packet) {
-  const gaps = packet.gaps.filter(({ code }) => !internalPacketDiagnostics.has(code));
+  const coverageNotes = packetCoverageNotes(packet.gaps);
+  // Preserve the manifest's legacy gaps key as an alias for delivery readers.
+  const gaps = coverageNotes;
   const errors = gaps.filter(({ severity }) => severity === "error").length;
   const warnings = gaps.filter(({ severity }) => severity === "warning").length;
   const { managementPreparation, ...delivery } = packet;
   return {
     ...delivery,
     gaps,
+    coverageNotes,
     readiness: { ...packet.readiness, errors, warnings },
     summary: { ...packet.summary, gaps: gaps.length, errors, warnings }
   };
@@ -1228,7 +1245,7 @@ function externalEvidenceIndexCsv(packet) {
 function populationIndexCsv(packet) {
   const v4 = modelSupports(packet.dataModelVersion, "component-sources");
   return csv([
-    ["Population ID", "Population", "Kind", "Status", "Period Start", "Period End", v4 ? "Source Component ID" : "Source System ID", v4 ? "Source Component" : "Source System", "Authoritative Source", "Query or Report Parameters", "Timezone", "Generated At", "Record Count", "Completeness Validation", "Accuracy Validation", "Reconciled By", "Reconciled On", "Conclusion", "Control IDs", "Evidence ID", "Not Applicable Reason"],
+    ["Population ID", "Population", "Kind", "Status", "Period Start", "Period End", v4 ? "Source Component ID" : "Source System ID", v4 ? "Source Component" : "Source System", "Authoritative Source", "Query or Report Parameters", "Timezone", "Generated At", "Record Count", "Completeness Validation", "Accuracy Validation", "Reconciled By", "Reconciled On", "Conclusion", "Control IDs", "Evidence ID", "Not Applicable Reason", "Reconciliation Summary"],
     ...packet.populations.map((item) => [
       item.id,
       item.title,
@@ -1250,7 +1267,8 @@ function populationIndexCsv(packet) {
       item.conclusion,
       item.controlIds.join("\n"),
       item.sourceEvidenceId,
-      item.notApplicableReason
+      item.notApplicableReason,
+      item.reconciliationSummary
     ])
   ]);
 }
@@ -2245,6 +2263,7 @@ function populationSummary(record, byId) {
     reconciledByIds: record.reconciledByIds || [],
     reconciledOn: record.reconciledOn || null,
     conclusion: record.conclusion || null,
+    reconciliationSummary: record.reconciliationSummary || null,
     notApplicableReason: record.notApplicableReason || null
   };
 }
@@ -2442,8 +2461,8 @@ function packetHtml(packet, includePdf, narrative) {
   const links = (items) => items.length
     ? `<ul>${items.map((item) => `<li><a href="records/${encodeURIComponent(item.type)}/${encodeURIComponent(item.id)}.json">${escapeHtml(item.title)}</a><small>${escapeHtml(item.type)}</small></li>`).join("")}</ul>`
     : "<p>None.</p>";
-  const gaps = packet.gaps.length
-    ? `<details><summary>Open coverage and evidence notes</summary><ul>${packet.gaps.map((item) => `<li class="${item.severity}"><strong>${escapeHtml(item.severity)}</strong> ${escapeHtml(item.message)}</li>`).join("")}</ul></details>`
+  const gaps = packet.coverageNotes.length
+    ? `<details><summary>Open coverage and evidence notes</summary><ul>${packet.coverageNotes.map((item) => `<li class="${item.severity}"><strong>${escapeHtml(item.severity)}</strong> ${escapeHtml(item.message)}</li>`).join("")}</ul></details>`
     : "<p>The engagement team evaluates the sufficiency and appropriateness of the evidence.</p>";
   const engagementDate = packet.period.basis === "as-of"
     ? `As of ${escapeHtml(packet.period.start)}`
@@ -2471,7 +2490,7 @@ function packetHtml(packet, includePdf, narrative) {
       const exportLink = path
         ? `<a href="attachments/${path.split("/").map(encodeURIComponent).join("/")}">${escapeHtml(basename(path))}</a>`
         : artifact ? `<a href="${artifactIndex}">See evidence delivery index</a>` : "Export pending";
-      return `<tr><td><a href="records/audit-population/${encodeURIComponent(item.id)}.json">${escapeHtml(item.title)}</a><small>${escapeHtml(item.status)}</small></td><td>${escapeHtml(item.periodStart)} through ${escapeHtml(item.periodEnd)}<small>${escapeHtml(item.sourceComponent || item.sourceSystem || "Source not selected")}${item.timezone ? ` · ${escapeHtml(item.timezone)}` : ""}</small>${item.queryDescription ? `<details><summary>Query or report parameters</summary><p>${escapeHtml(item.queryDescription)}</p></details>` : ""}</td><td>${item.populationCount ?? "Count pending"}<small>${escapeHtml(item.conclusion || item.notApplicableReason || "Reconciliation pending")}${item.reconciledOn ? ` · ${escapeHtml(item.reconciledOn)}` : ""}</small></td><td>${exportLink}</td></tr>`;
+      return `<tr><td><a href="records/audit-population/${encodeURIComponent(item.id)}.json">${escapeHtml(item.title)}</a><small>${escapeHtml(item.status)}</small></td><td>${escapeHtml(item.periodStart)} through ${escapeHtml(item.periodEnd)}<small>${escapeHtml(item.sourceComponent || item.sourceSystem || "Source not selected")}${item.timezone ? ` · ${escapeHtml(item.timezone)}` : ""}</small>${item.queryDescription ? `<details><summary>Query or report parameters</summary><p>${escapeHtml(item.queryDescription)}</p></details>` : ""}</td><td>${item.populationCount ?? "Count pending"}<small>${escapeHtml(item.conclusion || item.notApplicableReason || "Reconciliation pending")}${item.reconciledOn ? ` · ${escapeHtml(item.reconciledOn)}` : ""}</small>${item.reconciliationSummary ? `<p>${escapeHtml(item.reconciliationSummary)}</p>` : ""}</td><td>${exportLink}</td></tr>`;
     }).join("")}</tbody></table>`
     : "<p>No audit populations were selected.</p>";
   const eventRuns = packet.eventRuns.length

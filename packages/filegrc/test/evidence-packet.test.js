@@ -82,6 +82,10 @@ test("exports approval and activation facts for governed Audit Documents", async
   assert.equal(packet.documentLifecycles[0].activatedOn, document.activatedOn);
   assert.deepEqual(packet.documentLifecycles[0].approvedContentRevisions, document.approvedContentRevisions);
   assert.deepEqual(packet.documentLifecycles[0].activatedContentRevisions, document.activatedContentRevisions);
+  packet.gaps.push(
+    { code: "unverified-evidence", severity: "error", message: "Record the actual reviewer.", resourceId: evidence.id },
+    { code: "late-event-completion", severity: "error", message: "The action was completed after the cutoff. Record and resolve the timeliness exception.", resourceId: evidence.id }
+  );
   const result = await writeEvidencePacket(root, packet, { output: ".filegrc/document-lifecycle-packet", pdf: true });
   assert.ok(result.files.includes("document-lifecycle-index.csv"));
   assert.ok(result.files.includes("RETRIEVAL.md"));
@@ -90,7 +94,11 @@ test("exports approval and activation facts for governed Audit Documents", async
   const privateCodes = ["dirty-workspace", "uncommitted-workspace"];
   assert.ok(packet.gaps.some(({ code }) => privateCodes.includes(code)));
   assert.equal(manifest.gaps.some(({ code }) => privateCodes.includes(code)), false);
-  assert.deepEqual(manifest.gaps, packet.gaps.filter(({ code }) => !privateCodes.includes(code)));
+  assert.deepEqual(manifest.gaps, manifest.coverageNotes);
+  assert.ok(packet.gaps.some(({ code }) => code.startsWith("management-")));
+  assert.ok(manifest.coverageNotes.every(({ code }) => !code.startsWith("management-")));
+  assert.ok(manifest.coverageNotes.every(({ code }) => code !== "unverified-evidence"));
+  assert.equal(manifest.coverageNotes.find(({ code }) => code === "late-event-completion").message, "The action was completed after the cutoff.");
   assert.equal(Object.hasOwn(manifest, "managementPreparation"), false);
   const brief = await readFile(join(result.output, "FIELDWORK-BRIEF.md"), "utf8");
   assert.doesNotMatch(brief, /errors and .*warnings|Commit or discard workspace changes/);
@@ -893,8 +901,8 @@ test("builds an auditor packet from dated records, obligation coverage, policies
       sourceEvidenceId: "evidence-risk-review-population",
       reconciledByIds: ["person-owner"],
       reconciledOn: "2026-04-01",
-      conclusion: "complete",
-      reconciliationSummary: "Reconciled the quarterly schedule to the meeting register."
+      conclusion: "complete-with-exceptions",
+      reconciliationSummary: "The meeting register contains a duplicate row removed by stable ID."
     },
     ...loadModel().auditReadiness.populationTemplates.map((template) => ({
       id: `audit-population-${template.kind}`,
@@ -1041,6 +1049,7 @@ test("builds an auditor packet from dated records, obligation coverage, policies
   assert.equal(packet.controlCoverage[0].evidenceIds.includes("evidence-q1-risk-review"), true);
   assert.deepEqual(packet.controlCoverage[0].riskIds, ["risk-service-availability"]);
   assert.equal(packet.populations.length, 11);
+  assert.equal(packet.populations.find(({ id }) => id === "audit-population-risk-review").reconciliationSummary, "The meeting register contains a duplicate row removed by stable ID.");
   assert.equal(packet.controlCoverage[0].tests[0].populationEvidenceId, "evidence-risk-review-population");
   assert.deepEqual(packet.gaps, []);
 
@@ -1074,7 +1083,7 @@ test("builds an auditor packet from dated records, obligation coverage, policies
   assert.match(controlMatrix, /filegrc Evidence IDs/);
   assert.match(controlMatrix, /External Evidence IDs/);
   assert.match(controlMatrix, /evidence-risk-review-population/);
-  assert.match(await readFile(join(written.output, "population-index.csv"), "utf8"), /Quarterly risk review population/);
+  assert.match(await readFile(join(written.output, "population-index.csv"), "utf8"), /The meeting register contains a duplicate row removed by stable ID/);
   assert.match(await readFile(join(written.output, "SHA256SUMS"), "utf8"), /control-matrix\.csv/);
   assert.match(await readFile(join(written.output, "SHA256SUMS"), "utf8"), /population-index\.csv/);
   assert.match(await readFile(join(written.output, "source-system-index.csv"), "utf8"), /Customer service/);
@@ -1239,7 +1248,7 @@ test("never marks an unscoped packet with no evidence delivery-ready", async (co
   context.diagnostic(`unscoped packet ${elapsed.toFixed(1)} ms; ${timingCounts(profile.timings)}`);
   assert.ok(elapsed < 2_000, `expected unscoped packet preparation under 2 seconds, received ${elapsed.toFixed(1)} ms`);
   assert.equal(packet.readiness.status, "draft");
-  assert.equal(packet.gaps.some(({ code }) => code === "missing-audit-scope"), true);
+  assert.equal(packet.gaps.some(({ code }) => code === "auditor-missing" || code === "missing-audit-scope"), true);
   assert.equal(packet.gaps.some(({ code }) => code === "missing-evidence"), true);
   assert.ok(packet.summary.errors >= 2);
   await assert.rejects(
