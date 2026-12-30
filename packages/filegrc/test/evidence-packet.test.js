@@ -85,6 +85,16 @@ test("exports approval and activation facts for governed Audit Documents", async
   const result = await writeEvidencePacket(root, packet, { output: ".filegrc/document-lifecycle-packet", pdf: true });
   assert.ok(result.files.includes("document-lifecycle-index.csv"));
   assert.ok(result.files.includes("RETRIEVAL.md"));
+  const manifest = JSON.parse(await readFile(join(result.output, "manifest.json"), "utf8"));
+  assert.equal(manifest.readiness.status, packet.readiness.status);
+  const privateCodes = ["dirty-workspace", "uncommitted-workspace"];
+  assert.ok(packet.gaps.some(({ code }) => privateCodes.includes(code)));
+  assert.equal(manifest.gaps.some(({ code }) => privateCodes.includes(code)), false);
+  assert.deepEqual(manifest.gaps, packet.gaps.filter(({ code }) => !privateCodes.includes(code)));
+  assert.equal(Object.hasOwn(manifest, "managementPreparation"), false);
+  const brief = await readFile(join(result.output, "FIELDWORK-BRIEF.md"), "utf8");
+  assert.doesNotMatch(brief, /errors and .*warnings|Commit or discard workspace changes/);
+
   assert.equal((await readFile(join(result.output, "packet.pdf"))).subarray(0, 8).toString(), "%PDF-1.7");
   assert.match(await readFile(join(result.output, "SHA256SUMS"), "utf8"), /  packet\.pdf$/m);
   const csv = await readFile(join(result.output, "document-lifecycle-index.csv"), "utf8");

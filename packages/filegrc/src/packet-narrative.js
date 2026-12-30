@@ -124,9 +124,9 @@ export async function buildPacketNarrative(packet, byId, readIncludedContent) {
   }
   if (byCode.size) {
     const items = [...byCode.values()].sort((a, b) => b.count - a.count);
-    blocks.push({ heading: "Items requiring review", body: [
-      `The packet flags ${packet.readiness.errors} errors and ${packet.readiness.warnings} warnings across ${items.length} categories. These include preparation and documentation checks. See the review register for the affected records and whether work remains.`,
-      items.slice(0, 8).map((item) => `- ${item.count} ${markdownText(item.severity)}${item.count === 1 ? "" : "s"}. ${markdownText(item.message)}`).join("\n")
+    blocks.push({ heading: "Evidence and coverage notes", body: [
+      "See the packet index for the affected records and their coverage details.",
+      items.slice(0, 8).map((item) => `- ${markdownText(item.message)}`).join("\n")
     ].join("\n\n") });
   }
 
