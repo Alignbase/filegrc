@@ -86,11 +86,11 @@ export async function buildPacketFieldworkBrief(packet, byId, files, screenshots
       return `- **${text(system?.title || id)}** · ${text(system?.description)}`;
     }),
     description && link("Management’s system description", contentPath(description)),
-    `${packet.summary.controls} controls, ${packet.summary.requirements} criteria, ${packet.summary.evidence} evidence artifacts, and ${packet.summary.populations} populations. The packet flags ${packet.summary.errors} errors and ${packet.summary.warnings} warnings.`,
+    `${packet.summary.controls} controls, ${packet.summary.requirements} criteria, ${packet.summary.evidence} evidence artifacts, and ${packet.summary.populations} populations.`,
     "## Open the evidence bundle",
     "Keep this PDF beside the packet files. If your viewer blocks local links, open the named file from the extracted bundle.",
     [
-      link("Packet index and review findings (index.html)", "index.html"),
+      link("Packet index and coverage notes (index.html)", "index.html"),
       link("Evidence index (evidence-index.csv)", "evidence-index.csv"),
       link("Population index (population-index.csv)", "population-index.csv"),
       link("Control matrix (control-matrix.csv)", "control-matrix.csv"),

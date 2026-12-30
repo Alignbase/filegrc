@@ -943,7 +943,11 @@ and use `RETRIEVAL.md` to locate source procedures, ownership, and queries.
 An Evidence record’s source references preserve provenance and document history.
 Control coverage comes from its explicit Control links and from scoped operating
 records, tests, audit requests, or populations that link the Evidence as proof.
-Review the generated packet before delivering it through the approved channel.
+Use the packet preview for internal management readiness and workspace checks.
+The exported bundle keeps its original delivery status and includes substantive
+evidence and coverage notes. Repository housekeeping and the management
+preparation checklist stay in the local preview. Review the generated packet
+before delivering it through the approved channel.
 
 Preserve the delivered packet and the SHA-256 digests of `manifest.json` and
 `SHA256SUMS`. Record auditor follow-up in an Audit Request. Link reviewed
