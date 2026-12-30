@@ -933,8 +933,16 @@ Run `filegrc evidence-packet --audit AUDIT_ID --fieldwork --pdf` or choose **Exp
 in Prepare Fieldwork. Omit `--fieldwork` when exporting the closing archive. Use `--screenshots ATTACHMENT_PATH[,ATTACHMENT_PATH]` to include
 up to five explicitly chosen RGB or RGBA PNG attachments in the PDF. Use
 paths as stored in the Evidence record, such as `evidence/evidence-example/check.png`. The
-originals also remain in the bundle. Start with `index.html` or `README.md`
+originals also remain in the bundle. The PDF and `FIELDWORK-BRIEF.md` summarize
+scope, dated changes, population coverage and reconciliation, recorded tests,
+and selected evidence. Open the PDF beside the extracted bundle to follow its
+relative links. The full control narrative, records, population rows, and
+original attachments remain in the bundle. Start with `index.html` or `README.md`
 and use `RETRIEVAL.md` to locate source procedures, ownership, and queries.
+
+An Evidence record’s source references preserve provenance and document history.
+Control coverage comes from its explicit Control links and from scoped operating
+records, tests, audit requests, or populations that link the Evidence as proof.
 Review the generated packet before delivering it through the approved channel.
 
 Preserve the delivered packet and the SHA-256 digests of `manifest.json` and

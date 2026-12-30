@@ -193,7 +193,7 @@ export function renderDocument(document) {
   const fontReferences = fonts.flatMap((font, index) => usedFaces.has(index)
     ? [`/F${index} ${embedPdfFont(pdf, font)} 0 R`] : []).join(" ");
   const fields = [];
-  const pageReferences = pages.map(({ operations, fields: widgets }) => {
+  const pageReferences = pages.map(({ operations, fields: widgets, links }) => {
     const page = pdf.add("");
     const stream = pdf.stream("", Buffer.from(operations.join("\n")));
     const annotations = widgets.map(({ name, label, rect }) => {
@@ -204,6 +204,10 @@ export function renderDocument(document) {
       fields.push(reference);
       return reference;
     });
+    for (const { rect, target } of links) {
+      const annotation = pdf.add(`<< /Type /Annot /Subtype /Link /Rect [${rect}] /Border [0 0 0] /A << /S /URI /URI (${target}) >> >>`);
+      annotations.push(`${annotation} 0 R`);
+    }
     pdf.set(page, `<< /Type /Page /Parent ${pageTree} 0 R /MediaBox [0 0 ${PDF_PAGE_WIDTH} ${PDF_PAGE_HEIGHT}] /Resources << /Font << ${fontReferences} >> >> /Contents ${stream} 0 R /Annots [${annotations.join(" ")}] >>`);
     return `${page} 0 R`;
   });
