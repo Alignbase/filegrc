@@ -1245,7 +1245,7 @@ function externalEvidenceIndexCsv(packet) {
 function populationIndexCsv(packet) {
   const v4 = modelSupports(packet.dataModelVersion, "component-sources");
   return csv([
-    ["Population ID", "Population", "Kind", "Status", "Period Start", "Period End", v4 ? "Source Component ID" : "Source System ID", v4 ? "Source Component" : "Source System", "Authoritative Source", "Query or Report Parameters", "Timezone", "Generated At", "Record Count", "Completeness Validation", "Accuracy Validation", "Reconciled By", "Reconciled On", "Conclusion", "Control IDs", "Evidence ID", "Not Applicable Reason"],
+    ["Population ID", "Population", "Kind", "Status", "Period Start", "Period End", v4 ? "Source Component ID" : "Source System ID", v4 ? "Source Component" : "Source System", "Authoritative Source", "Query or Report Parameters", "Timezone", "Generated At", "Record Count", "Completeness Validation", "Accuracy Validation", "Reconciled By", "Reconciled On", "Conclusion", "Control IDs", "Evidence ID", "Not Applicable Reason", "Reconciliation Summary"],
     ...packet.populations.map((item) => [
       item.id,
       item.title,
@@ -1267,7 +1267,8 @@ function populationIndexCsv(packet) {
       item.conclusion,
       item.controlIds.join("\n"),
       item.sourceEvidenceId,
-      item.notApplicableReason
+      item.notApplicableReason,
+      item.reconciliationSummary
     ])
   ]);
 }
@@ -2262,6 +2263,7 @@ function populationSummary(record, byId) {
     reconciledByIds: record.reconciledByIds || [],
     reconciledOn: record.reconciledOn || null,
     conclusion: record.conclusion || null,
+    reconciliationSummary: record.reconciliationSummary || null,
     notApplicableReason: record.notApplicableReason || null
   };
 }
@@ -2488,7 +2490,7 @@ function packetHtml(packet, includePdf, narrative) {
       const exportLink = path
         ? `<a href="attachments/${path.split("/").map(encodeURIComponent).join("/")}">${escapeHtml(basename(path))}</a>`
         : artifact ? `<a href="${artifactIndex}">See evidence delivery index</a>` : "Export pending";
-      return `<tr><td><a href="records/audit-population/${encodeURIComponent(item.id)}.json">${escapeHtml(item.title)}</a><small>${escapeHtml(item.status)}</small></td><td>${escapeHtml(item.periodStart)} through ${escapeHtml(item.periodEnd)}<small>${escapeHtml(item.sourceComponent || item.sourceSystem || "Source not selected")}${item.timezone ? ` · ${escapeHtml(item.timezone)}` : ""}</small>${item.queryDescription ? `<details><summary>Query or report parameters</summary><p>${escapeHtml(item.queryDescription)}</p></details>` : ""}</td><td>${item.populationCount ?? "Count pending"}<small>${escapeHtml(item.conclusion || item.notApplicableReason || "Reconciliation pending")}${item.reconciledOn ? ` · ${escapeHtml(item.reconciledOn)}` : ""}</small></td><td>${exportLink}</td></tr>`;
+      return `<tr><td><a href="records/audit-population/${encodeURIComponent(item.id)}.json">${escapeHtml(item.title)}</a><small>${escapeHtml(item.status)}</small></td><td>${escapeHtml(item.periodStart)} through ${escapeHtml(item.periodEnd)}<small>${escapeHtml(item.sourceComponent || item.sourceSystem || "Source not selected")}${item.timezone ? ` · ${escapeHtml(item.timezone)}` : ""}</small>${item.queryDescription ? `<details><summary>Query or report parameters</summary><p>${escapeHtml(item.queryDescription)}</p></details>` : ""}</td><td>${item.populationCount ?? "Count pending"}<small>${escapeHtml(item.conclusion || item.notApplicableReason || "Reconciliation pending")}${item.reconciledOn ? ` · ${escapeHtml(item.reconciledOn)}` : ""}</small>${item.reconciliationSummary ? `<p>${escapeHtml(item.reconciliationSummary)}</p>` : ""}</td><td>${exportLink}</td></tr>`;
     }).join("")}</tbody></table>`
     : "<p>No audit populations were selected.</p>";
   const eventRuns = packet.eventRuns.length

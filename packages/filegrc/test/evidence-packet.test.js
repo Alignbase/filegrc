@@ -901,8 +901,8 @@ test("builds an auditor packet from dated records, obligation coverage, policies
       sourceEvidenceId: "evidence-risk-review-population",
       reconciledByIds: ["person-owner"],
       reconciledOn: "2026-04-01",
-      conclusion: "complete",
-      reconciliationSummary: "Reconciled the quarterly schedule to the meeting register."
+      conclusion: "complete-with-exceptions",
+      reconciliationSummary: "The meeting register contains a duplicate row removed by stable ID."
     },
     ...loadModel().auditReadiness.populationTemplates.map((template) => ({
       id: `audit-population-${template.kind}`,
@@ -1049,6 +1049,7 @@ test("builds an auditor packet from dated records, obligation coverage, policies
   assert.equal(packet.controlCoverage[0].evidenceIds.includes("evidence-q1-risk-review"), true);
   assert.deepEqual(packet.controlCoverage[0].riskIds, ["risk-service-availability"]);
   assert.equal(packet.populations.length, 11);
+  assert.equal(packet.populations.find(({ id }) => id === "audit-population-risk-review").reconciliationSummary, "The meeting register contains a duplicate row removed by stable ID.");
   assert.equal(packet.controlCoverage[0].tests[0].populationEvidenceId, "evidence-risk-review-population");
   assert.deepEqual(packet.gaps, []);
 
@@ -1082,7 +1083,7 @@ test("builds an auditor packet from dated records, obligation coverage, policies
   assert.match(controlMatrix, /filegrc Evidence IDs/);
   assert.match(controlMatrix, /External Evidence IDs/);
   assert.match(controlMatrix, /evidence-risk-review-population/);
-  assert.match(await readFile(join(written.output, "population-index.csv"), "utf8"), /Quarterly risk review population/);
+  assert.match(await readFile(join(written.output, "population-index.csv"), "utf8"), /The meeting register contains a duplicate row removed by stable ID/);
   assert.match(await readFile(join(written.output, "SHA256SUMS"), "utf8"), /control-matrix\.csv/);
   assert.match(await readFile(join(written.output, "SHA256SUMS"), "utf8"), /population-index\.csv/);
   assert.match(await readFile(join(written.output, "source-system-index.csv"), "utf8"), /Customer service/);
